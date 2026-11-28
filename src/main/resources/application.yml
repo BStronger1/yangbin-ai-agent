@@ -75,6 +75,7 @@ app:
   router:
     enabled: ${ROUTER_ENABLED:false}
     shadow-only: ${ROUTER_SHADOW_ONLY:false}
+    canary-users: ${ROUTER_CANARY_USERS:}
     base-url: ${ROUTER_BASE_URL:http://127.0.0.1:18129}
     timeout-ms: ${ROUTER_TIMEOUT_MS:250}
     default-budget-mode: ${ROUTER_BUDGET_MODE:balanced}

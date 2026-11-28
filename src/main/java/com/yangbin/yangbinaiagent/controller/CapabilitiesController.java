@@ -28,7 +28,8 @@ public class CapabilitiesController {
         var names=Arrays.stream(com.yangbin.yangbinaiagent.security.ToolAccess.forUser(tools,user)).map(t->t.getToolDefinition().name()).toList();
         var mcpNames=mcp.getIfAvailable()==null?List.of():Arrays.stream(com.yangbin.yangbinaiagent.security.ToolAccess.forUser(mcp.getObject().getToolCallbacks(),user)).map(t->t.getToolDefinition().name()).toList();
         var router=Map.<String,Object>of("enabled",smartRouter!=null&&smartRouter.isEnabled(),
-            "shadowOnly",smartRouter!=null&&smartRouter.isShadowOnly(),
+            "shadowOnly",smartRouter!=null&&smartRouter.isShadowOnlyForCurrentUser(),
+            "canaryActive",smartRouter!=null&&smartRouter.isCanaryActiveForCurrentUser(),
             "defaultBudgetMode",smartRouter==null?"balanced":smartRouter.defaultBudgetMode(),
             "budgetModes",List.of("economy","balanced","quality"));
         return Map.of("rag",knowledge.getIfAvailable()!=null,"mcpTools",mcpNames,"terminal",names.contains("executeTerminalCommand")&&runtime!=null&&Boolean.TRUE.equals(runtime.shellAvailability().get("available")),"tools",names,"router",router);

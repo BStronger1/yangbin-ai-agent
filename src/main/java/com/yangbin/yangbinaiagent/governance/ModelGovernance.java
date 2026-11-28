@@ -1,5 +1,6 @@
 package com.yangbin.yangbinaiagent.governance;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangbin.yangbinaiagent.security.UserContext;
 import org.springframework.beans.factory.annotation.Value;
@@ -21,19 +22,39 @@ import java.util.concurrent.atomic.AtomicReference;
 public class ModelGovernance {
     public record Limits(int accountConcurrency,int globalConcurrency,int dailyRequests,long dailyTokens,int outputTokens) {}
     public record Lease(String traceId,String owner,String day) {}
+    public record LatencyProfile(int sampleCount,int ttftSampleCount,int tpotSampleCount,int routerSampleCount,
+                                 Long p50DurationMs,Long p95DurationMs,Long p50TtftMs,Long p95TtftMs,
+                                 Double avgTpotMs,Double avgRouterLatencyMs) {}
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record Event(String traceId,String requestId,String provider,String model,String status,long startedAt,long durationMs,
-                        long reservedTokens,Long inputTokens,Long outputTokens,long chargedTokens,String costStatus) {}
+                        long reservedTokens,Long inputTokens,Long outputTokens,long chargedTokens,String costStatus,
+                        Long ttftMs,Double tpotMs,Double routerLatencyMs) {
+        public Event(String traceId,String requestId,String provider,String model,String status,long startedAt,long durationMs,
+                     long reservedTokens,Long inputTokens,Long outputTokens,long chargedTokens,String costStatus) {
+            this(traceId,requestId,provider,model,status,startedAt,durationMs,reservedTokens,inputTokens,outputTokens,chargedTokens,costStatus,null,null,null);
+        }
+    }
     public record Summary(String day,String timezone,Limits limits,int active,int globalActive,long requests,
                           long knownTokens,long unknownUsageRequests,long budgetChargedTokens,long remainingTokens,
-                          long failures,String costStatus,String scope) {}
+                          long failures,String costStatus,String scope,LatencyProfile latency) {
+        public Summary(String day,String timezone,Limits limits,int active,int globalActive,long requests,
+                       long knownTokens,long unknownUsageRequests,long budgetChargedTokens,long remainingTokens,
+                       long failures,String costStatus,String scope) {
+            this(day,timezone,limits,active,globalActive,requests,knownTokens,unknownUsageRequests,budgetChargedTokens,remainingTokens,failures,costStatus,scope,
+                 new LatencyProfile(0,0,0,0,null,null,null,null,null,null));
+        }
+    }
     public static class Day { public List<Event> events=new ArrayList<>(); }
     public static class Denied extends IllegalStateException { public Denied(String message){super(message);} }
     private static class Circuit { int failures; long until; boolean probe; }
-    private record Pending(Lease lease,Long input,Long output,String status) {}
+    private record Pending(Lease lease,Long input,Long output,String status,Long ttftMs) {}
     private final ObjectMapper json; private final Path root; private final Clock clock; private final Limits limits;
     @Value("${app.coding.admin-daily-tokens:0}") private long adminDailyTokens;
     private final Map<String,Day> days=new HashMap<>(); private final Map<String,Circuit> circuits=new HashMap<>();
     private final Map<String,Pending> pending=new LinkedHashMap<>();
+    private final Map<String,Double> routerLatencyByRequest=new LinkedHashMap<>(64,0.75f,true){
+        @Override protected boolean removeEldestEntry(Map.Entry<String,Double> eldest){return size()>512;}
+    };
     private final Set<String> active=new HashSet<>(); private final Map<String,Integer> owners=new HashMap<>();
     @org.springframework.beans.factory.annotation.Autowired
     public ModelGovernance(ObjectMapper json,@Value("${app.governance.dir:tmp/governance}") String dir,
@@ -96,29 +117,62 @@ public class ModelGovernance {
         ledger.events.add(e);try{save(owner,day,ledger);}catch(RuntimeException failure){ledger.events.remove(e);circuit.probe=false;throw failure;}
         active.add(id);owners.merge(owner,1,Integer::sum);return new Lease(id,owner,day);
     }
+    /** Record content-free 64M router latency correlated to a validated 32-hex gateway requestId. */
+    public synchronized void recordRouterLatency(String requestId,double latencyMs) {
+        if(requestId==null||!requestId.matches("[a-f0-9]{32}")||!Double.isFinite(latencyMs)||latencyMs<=0||latencyMs>600000)return;
+        routerLatencyByRequest.put(requestId,Math.round(latencyMs*10.0)/10.0);
+    }
     public synchronized void finish(Lease lease,Long inputTokens,Long outputTokens,String status) {
+        finish(lease,inputTokens,outputTokens,status,null);
+    }
+    public synchronized void finish(Lease lease,Long inputTokens,Long outputTokens,String status,Long ttftMs) {
         if(lease==null||!active.contains(lease.traceId()))return;
         if(!Set.of("SUCCEEDED","FAILED","CANCELLED","UNKNOWN").contains(status))throw new IllegalArgumentException("Invalid model completion status");
-        Pending deferred=pending.get(lease.traceId());if(deferred!=null){inputTokens=deferred.input();outputTokens=deferred.output();status=deferred.status();}
+        Pending deferred=pending.get(lease.traceId());if(deferred!=null){inputTokens=deferred.input();outputTokens=deferred.output();status=deferred.status();ttftMs=deferred.ttftMs();}
         Day ledger=load(lease.owner(),lease.day());
         for(int i=0;i<ledger.events.size();i++) {Event old=ledger.events.get(i);if(!old.traceId().equals(lease.traceId()))continue;
             Long input=valid(inputTokens),output=valid(outputTokens);boolean known=input!=null&&output!=null;
             // A BYOK server can omit or underreport usage; quota never refunds the conservative reservation.
             long charge=known?Math.max(old.reservedTokens(),Math.addExact(input,output)):old.reservedTokens();
-            Event done=new Event(old.traceId(),old.requestId(),old.provider(),old.model(),status,old.startedAt(),Math.max(0,clock.millis()-old.startedAt()),old.reservedTokens(),input,output,charge,"UNKNOWN");
-            ledger.events.set(i,done);try{save(lease.owner(),lease.day(),ledger);}catch(RuntimeException failure){ledger.events.set(i,old);pending.putIfAbsent(lease.traceId(),new Pending(lease,inputTokens,outputTokens,status));throw failure;}
+            long durationMs=Math.max(0,clock.millis()-old.startedAt());
+            Long safeTtft=ttftMs==null||ttftMs<0?null:Math.min(ttftMs,durationMs);
+            Double tpotMs=safeTtft!=null&&output!=null&&output>1&&durationMs>=safeTtft
+                    ?Math.round(((durationMs-safeTtft)/(double)(output-1))*10.0)/10.0:null;
+            Double routerMs=old.requestId()==null?null:routerLatencyByRequest.remove(old.requestId());
+            Event done=new Event(old.traceId(),old.requestId(),old.provider(),old.model(),status,old.startedAt(),durationMs,old.reservedTokens(),input,output,charge,"UNKNOWN",safeTtft,tpotMs,routerMs);
+            ledger.events.set(i,done);try{save(lease.owner(),lease.day(),ledger);}catch(RuntimeException failure){ledger.events.set(i,old);pending.putIfAbsent(lease.traceId(),new Pending(lease,inputTokens,outputTokens,status,ttftMs));throw failure;}
             pending.remove(lease.traceId());active.remove(lease.traceId());owners.compute(lease.owner(),(k,v)->v==null||v<=1?null:v-1);
             Circuit c=circuits.computeIfAbsent(lease.owner()+":"+old.provider()+":"+old.model(),k->new Circuit());c.probe=false;
             if(status.equals("SUCCEEDED")){c.failures=0;c.until=0;}else if(status.equals("FAILED")||status.equals("UNKNOWN")){if(++c.failures>=3)c.until=clock.millis()+30000;}
             return;
         }
     }
-    private void flushPending(){for(Pending item:List.copyOf(pending.values()))finish(item.lease(),item.input(),item.output(),item.status());}
+    private void flushPending(){for(Pending item:List.copyOf(pending.values()))finish(item.lease(),item.input(),item.output(),item.status(),item.ttftMs());}
     public synchronized Summary summary() {
         flushPending();
         String owner=UserContext.current().id();Limits limits=accountLimits();Day d=load(owner,date());long known=0,unknown=0,charged=0,failed=0;
-        for(Event e:d.events){charged+=e.chargedTokens();if(e.inputTokens()!=null&&e.outputTokens()!=null)known+=e.inputTokens()+e.outputTokens();else unknown++;if(Set.of("FAILED","UNKNOWN","CANCELLED").contains(e.status()))failed++;}
-        return new Summary(date(),"UTC",limits,owners.getOrDefault(owner,0),UserContext.current().admin()?active.size():-1,d.events.size(),known,unknown,charged,Math.max(0,limits.dailyTokens()-charged),failed,"UNKNOWN","当前服务实例受控模型调用；预算扣除至少为预留估算，与实际已知Token分别统计；不含外部嵌入/PPT服务，费用未配置价格");
+        var durations=new ArrayList<Long>();var ttfts=new ArrayList<Long>();double tpotSum=0,routerSum=0;int tpotN=0,routerN=0;
+        for(Event e:d.events){
+            charged+=e.chargedTokens();if(e.inputTokens()!=null&&e.outputTokens()!=null)known+=e.inputTokens()+e.outputTokens();else unknown++;
+            if(Set.of("FAILED","UNKNOWN","CANCELLED").contains(e.status()))failed++;
+            if(!"RUNNING".equals(e.status())&&e.durationMs()>=0)durations.add(e.durationMs());
+            if(e.ttftMs()!=null&&e.ttftMs()>=0)ttfts.add(e.ttftMs());
+            if(e.tpotMs()!=null&&Double.isFinite(e.tpotMs())&&e.tpotMs()>=0){tpotSum+=e.tpotMs();tpotN++;}
+            if(e.routerLatencyMs()!=null&&Double.isFinite(e.routerLatencyMs())&&e.routerLatencyMs()>=0){routerSum+=e.routerLatencyMs();routerN++;}
+        }
+        LatencyProfile profile=new LatencyProfile(
+                durations.size(),ttfts.size(),tpotN,routerN,
+                percentileLong(durations,0.50),percentileLong(durations,0.95),
+                percentileLong(ttfts,0.50),percentileLong(ttfts,0.95),
+                tpotN>0?Math.round((tpotSum/tpotN)*10.0)/10.0:null,
+                routerN>0?Math.round((routerSum/routerN)*10.0)/10.0:null);
+        return new Summary(date(),"UTC",limits,owners.getOrDefault(owner,0),UserContext.current().admin()?active.size():-1,d.events.size(),known,unknown,charged,Math.max(0,limits.dailyTokens()-charged),failed,"UNKNOWN","当前服务实例受控模型调用；预算扣除至少为预留估算，与实际已知Token分别统计；不含外部嵌入/PPT服务，费用未配置价格",profile);
+    }
+    private static Long percentileLong(List<Long> values,double q) {
+        if(values.isEmpty())return null;
+        var sorted=new ArrayList<>(values);Collections.sort(sorted);
+        double pos=(sorted.size()-1)*q;int lo=(int)Math.floor(pos),hi=(int)Math.ceil(pos);
+        return Math.round(sorted.get(lo)+(sorted.get(hi)-sorted.get(lo))*(pos-lo));
     }
     public synchronized List<Event> events(){flushPending();var items=new ArrayList<>(load(UserContext.current().id(),date()).events);Collections.reverse(items);return items.stream().limit(100).toList();}
     private static String requestId(){String value=org.slf4j.MDC.get("requestId");return value!=null&&value.matches("[a-f0-9]{32}")?value:null;}
@@ -146,12 +200,15 @@ public class ModelGovernance {
             Prompt limited=limited(prompt,delegate.getDefaultOptions());
             // Tool loops need synchronous tool execution between governed model calls. They return a final event, not token chunks.
             if(internalTools(limited)){String previous=org.slf4j.MDC.get("requestId");try{setRequestId(request);return Flux.just(controlled(delegate,limited,provider,model));}finally{setRequestId(previous);}}
-            Lease lease;String previous=org.slf4j.MDC.get("requestId");try{setRequestId(request);lease=reserve(provider,model,reservation(limited));}finally{setRequestId(previous);}AtomicReference<Long[]> tokens=new AtomicReference<>(new Long[]{null,null});AtomicBoolean done=new AtomicBoolean();
-            Flux<ChatResponse> source;try{source=delegate.stream(limited);}catch(RuntimeException e){finish(lease,null,null,"FAILED");throw safeModelFailure();}
-            return source.doOnNext(response->{Long[] next=usage(response);if(next[0]!=null&&next[1]!=null)tokens.set(next);})
-             .doOnComplete(()->{if(done.compareAndSet(false,true)){Long[] u=tokens.get();finish(lease,u[0],u[1],"SUCCEEDED");}})
-             .doOnError(e->{if(done.compareAndSet(false,true))finish(lease,null,null,"FAILED");})
-             .doFinally(signal->{if(done.compareAndSet(false,true))finish(lease,null,null,"CANCELLED");})
+            Lease lease;long streamStartedAt=clock.millis();String previous=org.slf4j.MDC.get("requestId");try{setRequestId(request);lease=reserve(provider,model,reservation(limited));}finally{setRequestId(previous);}AtomicReference<Long[]> tokens=new AtomicReference<>(new Long[]{null,null});AtomicReference<Long> firstTokenMs=new AtomicReference<>();AtomicBoolean done=new AtomicBoolean();
+            Flux<ChatResponse> source;try{source=delegate.stream(limited);}catch(RuntimeException e){finish(lease,null,null,"FAILED",null);throw safeModelFailure();}
+            return source.doOnNext(response->{
+                if(firstTokenMs.get()==null&&hasVisibleChunk(response))firstTokenMs.compareAndSet(null,Math.max(0L,clock.millis()-streamStartedAt));
+                Long[] next=usage(response);if(next[0]!=null&&next[1]!=null)tokens.set(next);
+            })
+             .doOnComplete(()->{if(done.compareAndSet(false,true)){Long[] u=tokens.get();finish(lease,u[0],u[1],"SUCCEEDED",firstTokenMs.get());}})
+             .doOnError(e->{if(done.compareAndSet(false,true))finish(lease,null,null,"FAILED",firstTokenMs.get());})
+             .doFinally(signal->{if(done.compareAndSet(false,true))finish(lease,null,null,"CANCELLED",firstTokenMs.get());})
              .onErrorMap(error->safeModelFailure());
         });});}
     };}
@@ -186,5 +243,6 @@ public class ModelGovernance {
         }
         if(prompt.getOptions() instanceof ToolCallingChatOptions t&&t.getToolCallbacks()!=null)for(var tool:t.getToolCallbacks())input+=tool.getToolDefinition().inputSchema().getBytes(StandardCharsets.UTF_8).length+512;
         return input+prompt.getOptions().getMaxTokens();}
+    private static boolean hasVisibleChunk(ChatResponse r){if(r==null||r.getResults()==null)return false;for(var g:r.getResults()){if(g==null||g.getOutput()==null)continue;String t=g.getOutput().getText();if(t!=null&&!t.isEmpty())return true;if(g.getOutput().hasToolCalls())return true;}return false;}
     private static Long[] usage(ChatResponse r){if(r==null||r.getMetadata()==null)return new Long[]{null,null};Usage u=r.getMetadata().getUsage();if(u==null||u instanceof EmptyUsage)return new Long[]{null,null};return new Long[]{u.getPromptTokens()==null?null:u.getPromptTokens().longValue(),u.getCompletionTokens()==null?null:u.getCompletionTokens().longValue()};}
 }

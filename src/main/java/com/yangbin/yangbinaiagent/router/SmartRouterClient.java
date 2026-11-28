@@ -42,9 +42,13 @@ public class SmartRouterClient implements AutoCloseable {
         var receivedStatus = new java.util.concurrent.atomic.AtomicInteger();
         try {
             var payload = Map.of("request", prompt, "tools", List.of(), "budget_mode", budgetMode);
-            var request = HttpRequest.newBuilder(URI.create(properties.getBaseUrl() + "/v1/route"))
-                    .timeout(Duration.ofMillis(properties.getTimeoutMs())).header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(payload))).build();
+            var reqBuilder = HttpRequest.newBuilder(URI.create(properties.getBaseUrl() + "/v1/route"))
+                    .timeout(Duration.ofMillis(properties.getTimeoutMs())).header("Content-Type", "application/json");
+            String mdcReqId = org.slf4j.MDC.get("requestId");
+            if (mdcReqId != null && mdcReqId.matches("[a-f0-9]{32}")) {
+                reqBuilder.header("X-Request-Id", mdcReqId);
+            }
+            var request = reqBuilder.POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(payload))).build();
             pending = http.sendAsync(request, info -> {
                 receivedStatus.set(info.statusCode());
                 return info.statusCode() == 200 ? new LimitedBody() : new StatusOnlyBody();

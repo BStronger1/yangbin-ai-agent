@@ -107,6 +107,16 @@ async function runSingleAgent(input, { emit, signal, onTools, onSession, onGate,
     { name: 'write', description: 'Create or overwrite a UTF-8 text file within this workspace (max 64 KiB).', parameters: Type.Object({ ...fields, content: Type.String() }) },
     { name: 'edit', description: 'Replace oldText with newText. Match a unique occurrence.' + (tools.repoTools ? ' For repeated text use zero-based offset (line) and charOffset to identify the exact start of the chunk after reading.' : ''), parameters: Type.Object({ ...fields, oldText: Type.String(), newText: Type.String(), ...(tools.repoTools ? {offset:Type.Optional(Type.Integer({minimum:0})),charOffset:Type.Optional(Type.Integer({minimum:0}))} : {}) }) },
   ];
+  // Browser handles lack this protocol. Existing Work transfers keep their granted
+  // capability set, as do journal clients using the original write/edit protocol;
+  // newer senders explicitly opt in to the extended navigation/rollback protocol.
+  const navigationGranted = (!workPurpose && !input.execution?.fileJournalDir) || input.execution?.repoNavigation === true || executionContext?.permissions?.some(name => ['code_search','repo_map','git_inspect','git_rollback'].includes(name));
+  if (!input.execution?.localFiles && navigationGranted) definitions.push(
+    {name:'code_search',description:'Search confined source files with literal text or bounded regex; returns 1-based lines and context.',parameters:Type.Object({query:Type.String(),path:Type.Optional(fields.path),regex:Type.Optional(Type.Boolean()),caseSensitive:Type.Optional(Type.Boolean()),glob:Type.Optional(Type.String()),maxMatches:Type.Optional(Type.Integer({minimum:1,maximum:200})),contextLines:Type.Optional(Type.Integer({minimum:0,maximum:3}))})},
+    {name:'repo_map',description:'Build a deterministic multi-language source symbol outline with 1-based line numbers.',parameters:Type.Object({path:Type.Optional(fields.path),maxFiles:Type.Optional(Type.Integer({minimum:1,maximum:1000})),maxChars:Type.Optional(Type.Integer({minimum:64,maximum:1000000}))})},
+    {name:'git_inspect',description:'Inspect Git status, diff, log or blame without modifying files. Protected paths and unsafe refs are rejected.',parameters:Type.Object({action:Type.Union(['status','diff','log','blame'].map(value=>Type.Literal(value))),path:Type.Optional(fields.path),ref:Type.Optional(Type.String()),limit:Type.Optional(Type.Integer({minimum:1,maximum:30})),startLine:Type.Optional(Type.Integer({minimum:1})),endLine:Type.Optional(Type.Integer({minimum:1}))})},
+    {name:'git_rollback',description:'Restore a tracked regular file from the Git index, discarding unstaged changes. Requires write approval and returns before/after SHA-256 hashes.',parameters:Type.Object(fields)}
+  );
   if (tools.repoTools) definitions.push({
     name:'search', description:'Find literal text in a single UTF-8 file or recursively in a directory. Set path to a relative file or directory, or omit it for the repository root. Matches contain excerpts and zero-based line offsets for read. For the next page keep path and query and pass next.cursor and next.line.',
     parameters:Type.Object({query:Type.String(), path:Type.Optional(fields.path), cursor:Type.Optional(Type.String()), line:Type.Optional(Type.Integer({minimum:0}))})
@@ -128,9 +138,9 @@ async function runSingleAgent(input, { emit, signal, onTools, onSession, onGate,
   const permissions=executionContext?.permissions;
   if(permissions){for(let i=definitions.length-1;i>=0;i--)if(!permissions.includes(definitions[i].name))definitions.splice(i,1);}
   if(workPurpose){
-    const allowed=new Set(['read','list','search']);
+    const allowed=new Set(['read','list','search','code_search','repo_map','git_inspect']);
     if(workPurpose==='PROPOSE_PATCH'){
-      allowed.add('write');allowed.add('edit');
+      allowed.add('write');allowed.add('edit');allowed.add('git_rollback');
       if(tools.allowWorkTests && (tools.allowShell || tools.publicTests))allowed.add('verify_tests');
     }
     for(let i=definitions.length-1;i>=0;i--)if(!allowed.has(definitions[i].name))definitions.splice(i,1);
@@ -169,7 +179,7 @@ async function runSingleAgent(input, { emit, signal, onTools, onSession, onGate,
       async execute(id, args) {
         const name = tool.name;
         const isMcpTool = name.startsWith('mcp__');
-        const sideEffect = isMcpTool || ['write', 'edit', 'bash', 'start', 'preview', 'stop'].includes(name);
+        const sideEffect = isMcpTool || ['write', 'edit', 'git_rollback', 'bash', 'start', 'preview', 'stop'].includes(name);
         let fingerprint,result,failure,prepared=false;
         try {
           if(gate.lastAttempt && ['STREAM_INTERRUPTED','DELIVERY_UNKNOWN'].includes(gate.lastAttempt.phase)) throw new Error('Incomplete model stream; tool instruction discarded');

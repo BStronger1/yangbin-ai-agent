@@ -1,6 +1,7 @@
 package com.yangbin.yangbinaiagent.router;
 
 import com.yangbin.yangbinaiagent.governance.ModelGovernance;
+import com.yangbin.yangbinaiagent.governance.TaskTraceStore;
 import com.yangbin.yangbinaiagent.models.ModelProfileService;
 import com.yangbin.yangbinaiagent.models.PrivateChatModels;
 import com.yangbin.yangbinaiagent.security.UserContext;
@@ -21,7 +22,11 @@ public class SmartRouterService {
     private final PrivateChatModels privateModels;
     private final Clock clock;
     @Autowired(required = false) private ModelGovernance governance;
+    @Autowired(required = false) private RouterFeedbackStore feedbackStore;
+    public void setFeedbackStore(RouterFeedbackStore feedbackStore) { this.feedbackStore = feedbackStore; }
     public void setGovernance(ModelGovernance governance) { this.governance = governance; }
+    @Autowired(required = false) private TaskTraceStore traceStore;
+    public void setTraceStore(TaskTraceStore traceStore) { this.traceStore = traceStore; }
     private final Object state = new Object();
     private int consecutiveFailures;
     private long openUntil;
@@ -131,6 +136,16 @@ public class SmartRouterService {
         return reason != null && reason.matches("http_status_[1-5][0-9]{2}") ? reason : "network_error";
     }
     private RouteOutcome finish(ChatModel model, RouterDecision decision, ModelProfileService.Snapshot snapshot, boolean canaryTurn) {
+        if (traceStore != null && decision != null) {
+            try {
+                Map<String,Object> meta = new LinkedHashMap<>();
+                meta.put("tier", decision.tier()); meta.put("intent", decision.intent());
+                meta.put("latencyMs", decision.routerLatencyMs()); meta.put("shadowOnly", decision.shadowOnly());
+                meta.put("applied", decision.applied()); meta.put("fallback", decision.fallbackReason() != null);
+                traceStore.recordSpan(currentUserId(), org.slf4j.MDC.get("requestId"), "router", "routing", "SUCCEEDED",
+                        Math.round(decision.routerLatencyMs()), meta);
+            } catch (RuntimeException ignored) { /* Optional tracing never blocks routing. */ }
+        }
         if (governance != null && decision != null && Double.isFinite(decision.routerLatencyMs()) && decision.routerLatencyMs() > 0) {
             governance.recordRouterLatency(org.slf4j.MDC.get("requestId"), decision.routerLatencyMs());
         }
@@ -173,6 +188,7 @@ public class SmartRouterService {
             result.put("avgLatencyMs", totalDecisions == 0 ? 0.0 : totalLatency / totalDecisions);
             result.put("tierCounts", Map.copyOf(tierCounts)); result.put("intentCounts", Map.copyOf(intentCounts));
             result.put("fallbackReasons", Map.copyOf(fallbackReasons));
+            if (feedbackStore != null && currentUserId() != null) result.putAll(feedbackStore.summary(currentUserId()));
             return Collections.unmodifiableMap(result);
         }
     }

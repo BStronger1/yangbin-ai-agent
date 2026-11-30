@@ -71,6 +71,7 @@ await page.route('**/*', async route => {
     if (p === '/api/ai/governance') return reply({ day: '2026-11-28', timezone: 'Asia/Singapore', requests: 12, active: 0,
       budgetChargedTokens: 1000, knownTokens: 900, unknownUsageRequests: 1, limits: { dailyRequests: 500, dailyTokens: 100000, accountConcurrency: 2 } });
     if (p === '/api/ai/governance/events') return reply([]);
+    if (p === '/api/ai/governance/traces') return reply([]);
     if (p === '/api/ai/manus/memory') return reply({ text: '' });
     if (p === '/api/ops/health') return reply({ ok: true });
     unknown.push(method + ' ' + p); return reply({ message: '未声明的测试接口' }, 404);

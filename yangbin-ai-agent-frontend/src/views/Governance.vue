@@ -5,7 +5,44 @@ import {api,errorMessage} from '../workspace-api'
 import {auth} from '../auth'
 const summary=ref(null),events=ref([]),health=ref(null),error=ref(''),loading=ref(false),memo=ref(''),saved=ref(''),saving=ref(false)
 const routerStatus=ref(null),routerCapability=ref(null)
+const traces=ref([]),tracesAvailable=ref(false),traceFilter=ref('all'),expandedTrace=ref(null),traceDetail=ref(null),traceLoading=ref(false),traceError=ref(''),exporting=ref(false),exportPreview=ref(null)
+const abnormalTrace=item=>['FAILED','UNKNOWN','CANCELLED'].includes(item?.status)
+const visibleTraces=computed(()=>traceFilter.value==='abnormal'?traces.value.filter(abnormalTrace):traces.value)
+const spanLabels={router:'路由',rag:'检索',memory:'记忆',llm:'模型',tool:'工具',verify:'验证'}
+const finiteMs=value=>Math.max(0,Number.isFinite(Number(value))?Number(value):0)
+const traceDuration=item=>Math.max(1,finiteMs(item?.durationMs),...(item?.spans||[]).map(span=>finiteMs(span.offsetMs)+finiteMs(span.durationMs)))
+const spanStyle=(span,item)=>({left:`${Math.min(100,finiteMs(span.offsetMs)/traceDuration(item)*100)}%`,width:`${Math.min(100-finiteMs(span.offsetMs)/traceDuration(item)*100,finiteMs(span.durationMs)/traceDuration(item)*100)}%`})
+const metaCounters=new Set(['hitCount','durationMs','latencyMs','ttftMs','tpotMs','inputTokens','outputTokens','count','attempts','toolCount','passedCount','failedCount'])
+const metaBooleans=new Set(['shadowOnly','applied','fallback'])
+const metaEnums={tier:new Set(['local','flash','pro','unknown']),intent:new Set(['coding_debug_repair','general_chat_qa','knowledge_rag_query','local_file_workspace_op','memory_manage_recall','out_of_scope_or_unsafe','task_plan_clarify','tool_mcp_a2a_orchestration','writing_blog_edit','unknown']),retrievalMode:new Set(['DENSE_ONLY','BM25_ONLY','HYBRID_RRF','HYBRID_RRF_RERANK','UNKNOWN'])}
+// Only operational scalars become chips; arbitrary nested or text payloads stay invisible.
+const metadataChips=meta=>Object.entries(meta||{}).filter(([key,value])=>metaBooleans.has(key)&&typeof value==='boolean'||metaCounters.has(key)&&typeof value==='number'&&Number.isFinite(value)&&value>=0||Object.hasOwn(metaEnums,key)&&metaEnums[key].has(value)).slice(0,12)
+let traceEpoch=0
+function resetTrace(){traceEpoch++;expandedTrace.value=null;traceDetail.value=null;traceLoading.value=false;traceError.value='';exporting.value=false;exportPreview.value=null}
+function filterTraces(value){traceFilter.value=value;resetTrace()}
+async function openTrace(item){
+ if(expandedTrace.value===item.traceId){resetTrace();return}
+ resetTrace();expandedTrace.value=item.traceId;traceDetail.value=item;traceLoading.value=true
+ const token=traceEpoch,owner=auth.user?.id
+ try{const {data}=await api.get(`/ai/governance/traces/${encodeURIComponent(item.traceId)}`);if(!closed&&token===traceEpoch&&owner===auth.user?.id&&data?.traceId===item.traceId)traceDetail.value=data}
+ catch{if(!closed&&token===traceEpoch&&owner===auth.user?.id)traceError.value='详情暂不可用，显示最近读取的执行轨迹。'}
+ finally{if(token===traceEpoch)traceLoading.value=false}
+}
+async function exportTrace(){
+ const item=traceDetail.value;if(!item||exporting.value)return
+ const token=traceEpoch,owner=auth.user?.id;exporting.value=true;traceError.value='';exportPreview.value=null
+ try{
+  const {data}=await api.post(`/ai/governance/traces/${encodeURIComponent(item.traceId)}/export-eval`)
+  if(closed||token!==traceEpoch||owner!==auth.user?.id)return
+  if(data?.schemaVersion!=='yangbin-eval-case-v1'||data?.redacted!==true||data?.traceId!==item.traceId)throw new Error('Invalid export')
+  const json=JSON.stringify(data,null,2),url=URL.createObjectURL(new Blob([json],{type:'application/json'})),link=document.createElement('a')
+  link.href=url;link.download=`eval-case-${String(item.traceId).replace(/[^a-zA-Z0-9_-]/g,'_')}.json`;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)
+  exportPreview.value=json
+ }catch{if(!closed&&token===traceEpoch&&owner===auth.user?.id)traceError.value='评测样例导出失败，请稍后重试。'}
+ finally{if(token===traceEpoch)exporting.value=false}
+}
 const routerCanaryActive=computed(()=>Boolean(routerStatus.value?.canaryActive||routerCapability.value?.canaryActive))
+const escalationFeedbackCount=computed(()=>Number.isSafeInteger(routerStatus.value?.escalationFeedbackCount)&&routerStatus.value.escalationFeedbackCount>=0?routerStatus.value.escalationFeedbackCount:null)
 const routerStateLabel=computed(()=>routerCapability.value?.enabled!==true?'默认关闭':routerCanaryActive.value?'金丝雀灰度（仅本账号生效）':routerStatus.value?.shadowOnly||routerCapability.value?.shadowOnly?'影子模式':'全量灰度已启用')
 const routerTiers=[{key:'local',name:'Qwen3-4B'},{key:'flash',name:'DeepSeek Flash'},{key:'pro',name:'DeepSeek Pro'},{key:'abstain',name:'安全回退'}]
 const tierTotal=computed(()=>routerTiers.reduce((sum,tier)=>sum+Math.max(0,Number(routerStatus.value?.tierCounts?.[tier.key])||0),0))
@@ -23,18 +60,20 @@ const number=value=>value==null?'未知':Number(value).toLocaleString('zh-CN')
 const metricMs=(value,digits=0)=>value==null?'暂无样本':Number(value).toFixed(digits)
 const latencyProfile=computed(()=>summary.value?.latency||null)
 async function refresh(){if(!auth.user?.id||saving.value)return;const token=++epoch;loading.value=true;error.value='';const owner=auth.user?.id
- try{const values=await Promise.allSettled([api.get('/ai/governance'),api.get('/ai/governance/events'),api.get('/ai/manus/memory'),auth.user?.role==='admin'?api.get('/ops/health'):Promise.resolve({data:null}),readRouter()]);if(closed||token!==epoch||owner!==auth.user?.id)return
+ try{const values=await Promise.allSettled([api.get('/ai/governance'),api.get('/ai/governance/events'),api.get('/ai/manus/memory'),auth.user?.role==='admin'?api.get('/ops/health'):Promise.resolve({data:null}),readRouter(),api.get('/ai/governance/traces',{params:{limit:200}})]);if(closed||token!==epoch||owner!==auth.user?.id)return
  if(values[0].status==='fulfilled')summary.value=values[0].value.data
  if(values[1].status==='fulfilled')events.value=values[1].value.data||[]
  if(values[2].status==='fulfilled')memo.value=values[2].value.data?.text||''
  health.value=values[3].status==='fulfilled'?values[3].value.data:null
  routerCapability.value=values[4].status==='fulfilled'?values[4].value.capability:null
  routerStatus.value=values[4].status==='fulfilled'?values[4].value.status:null
+ tracesAvailable.value=values[5].status==='fulfilled'&&Array.isArray(values[5].value.data)
+ traces.value=tracesAvailable.value?values[5].value.data:[];resetTrace()
  const failure=values.slice(0,4).find(value=>value.status==='rejected');if(failure)error.value=errorMessage(failure.reason)
  }catch(e){if(token===epoch)error.value=errorMessage(e)}finally{if(token===epoch)loading.value=false}}
 async function save(nextText=memo.value){if(saving.value||loading.value||!auth.user?.id)return;const owner=auth.user?.id,token=epoch;saving.value=true;saved.value='';error.value='';try{await api.put('/ai/manus/memory',{text:nextText});if(!closed&&owner===auth.user?.id&&token===epoch){memo.value=nextText;saved.value='已保存；下一轮主对话将使用此便签。'}}catch(e){if(!closed&&owner===auth.user?.id&&token===epoch)error.value=errorMessage(e)}finally{if(token===epoch)saving.value=false}}
-watch(()=>auth.user?.id,user=>{epoch++;summary.value=null;events.value=[];health.value=null;routerStatus.value=null;routerCapability.value=null;memo.value='';saved.value='';error.value='';loading.value=false;saving.value=false;if(user)refresh()},{immediate:true})
-onBeforeUnmount(()=>{closed=true;epoch++})
+watch(()=>auth.user?.id,user=>{epoch++;summary.value=null;events.value=[];health.value=null;routerStatus.value=null;routerCapability.value=null;traces.value=[];tracesAvailable.value=false;traceFilter.value='all';resetTrace();memo.value='';saved.value='';error.value='';loading.value=false;saving.value=false;if(user)refresh()},{immediate:true})
+onBeforeUnmount(()=>{closed=true;epoch++;traceEpoch++})
 </script>
 <template><WorkspaceLayout title="用量与运行状态" description="查看当前账号的调用额度、已知用量和最近执行状态。">
 <div class="row"><button @click="refresh" :disabled="loading||saving">{{loading?'读取中…':'刷新状态'}}</button><span v-if="summary" class="muted">日账期 {{summary.day}} · {{summary.timezone}}</span></div><p v-if="error" role="alert" class="error">{{error}}</p>
@@ -53,10 +92,35 @@ onBeforeUnmount(()=>{closed=true;epoch++})
 </section>
 <section class="panel"><h2>最近调用</h2><p v-if="!events.length">今日暂无记录。</p><div class="event-table"><table v-if="events.length"><thead><tr><th>状态</th><th>模型</th><th>输入 / 输出 Token</th><th>耗时与拆解</th><th>调用编号</th></tr></thead><tbody><tr v-for="item in events" :key="item.traceId"><td>{{labels[item.status]||item.status}}</td><td>{{item.provider}} / {{item.model}}</td><td>{{number(item.inputTokens)}} / {{number(item.outputTokens)}}</td><td>{{number(item.durationMs)}} ms<small v-if="item.ttftMs!=null||item.tpotMs!=null||item.routerLatencyMs!=null">{{[item.ttftMs!=null?`TTFT ${number(item.ttftMs)}ms`:'',item.tpotMs!=null?`TPOT ${Number(item.tpotMs).toFixed(1)}ms/tok`:'',item.routerLatencyMs!=null?`路由 ${Number(item.routerLatencyMs).toFixed(1)}ms`:''].filter(Boolean).join(' · ')}}</small></td><td><code>{{item.traceId}}</code><small v-if="item.requestId">请求 {{item.requestId}}</small></td></tr></tbody></table></div></section>
 </template>
+<section class="panel trace-panel" data-testid="trace-waterfall">
+ <div class="telemetry-heading"><div><span class="telemetry-eyebrow">TASK TRACE REPLAY</span><h2>单任务执行轨迹回放（Trace Waterfall）</h2></div><span class="engine-status">{{number(visibleTraces.length)}} 条轨迹</span></div>
+ <p class="muted">按相对时间回放执行步骤，仅展示运行元数据。最近保留 200 条任务。</p>
+ <div class="trace-filters" role="group" aria-label="执行轨迹筛选"><button :class="{secondary:traceFilter!=='all'}" :aria-pressed="traceFilter==='all'" @click="filterTraces('all')">全部任务</button><button :class="{secondary:traceFilter!=='abnormal'}" :aria-pressed="traceFilter==='abnormal'" @click="filterTraces('abnormal')">仅看异常（失败/未知）</button></div>
+ <p v-if="!tracesAvailable" class="muted telemetry-empty">{{loading?'正在读取执行轨迹…':'执行轨迹暂不可用，其他运行状态仍可正常查看。'}}</p>
+ <p v-else-if="!visibleTraces.length" class="muted telemetry-empty">{{traceFilter==='abnormal'?'暂无失败、取消或结果未知的任务。':'暂无已完成的任务轨迹。'}}</p>
+ <div v-else class="trace-list">
+  <article v-for="item in visibleTraces" :key="item.traceId" class="trace-item">
+   <button class="trace-row" data-testid="trace-row" :aria-expanded="expandedTrace===item.traceId" @click="openTrace(item)"><span class="trace-status" :class="{abnormal:abnormalTrace(item)}">{{labels[item.status]||'结果未知'}}</span><span class="trace-model">{{item.model||'未知模型'}}<small>{{item.provider||'未知供应商'}}</small></span><span class="trace-summary">{{number(item.durationMs)}} ms <small>{{item.spans?.length||0}} 个步骤</small></span><code>{{item.traceId}}</code><span aria-hidden="true">{{expandedTrace===item.traceId?'−':'＋'}}</span></button>
+   <div v-if="expandedTrace===item.traceId&&traceDetail" class="trace-detail" data-testid="trace-detail">
+    <p v-if="traceLoading" class="muted" role="status">正在更新轨迹详情…</p>
+    <div class="waterfall-axis" aria-hidden="true"><span>0 ms</span><span>{{number(traceDuration(traceDetail))}} ms</span></div>
+    <div v-for="span in traceDetail.spans||[]" :key="span.spanId" class="waterfall-span" data-testid="waterfall-span" :data-kind="span.kind">
+     <div class="span-heading"><span>{{spanLabels[span.kind]||'步骤'}} · {{span.name}}</span><small>{{number(span.durationMs)}} ms · {{labels[span.status]||span.status}}</small></div>
+     <div class="waterfall-track" :aria-label="`${spanLabels[span.kind]||'步骤'}，偏移 ${finiteMs(span.offsetMs)} 毫秒，持续 ${finiteMs(span.durationMs)} 毫秒`"><span class="waterfall-bar" :class="`span-${span.kind}`" :style="spanStyle(span,traceDetail)"></span></div>
+     <div class="span-meta"><span v-for="[key,value] in metadataChips(span.meta)" :key="key" class="metadata-chip">{{key}}: {{value}}</span></div>
+    </div>
+    <p v-if="!traceDetail.spans?.length" class="muted">此任务没有记录执行步骤。</p>
+    <div class="trace-export"><button v-if="abnormalTrace(traceDetail)" :disabled="exporting||traceLoading" @click="exportTrace">{{exporting?'正在导出…':'导出失败评测样例 (JSON)'}}</button><span v-if="traceDetail.failureCategory" class="muted">异常分类：{{traceDetail.failureCategory}}</span></div>
+    <p v-if="traceError" role="alert" class="error">{{traceError}}</p>
+    <div v-if="exportPreview" class="export-preview" data-testid="trace-export-preview"><p role="status">评测样例已导出（JSON），已脱敏。下载内容预览：</p><pre>{{exportPreview}}</pre></div>
+   </div>
+  </article>
+ </div>
+</section>
 <section class="panel router-telemetry" data-testid="router-telemetry">
  <div class="telemetry-heading"><div><span class="telemetry-eyebrow">ROUTING INTELLIGENCE</span><h2>64M 智能路由引擎遥测</h2></div><span class="engine-status" :class="{enabled:routerCapability?.enabled===true}"><i></i>{{routerStateLabel}}</span></div>
  <template v-if="routerStatus">
-  <div class="telemetry-circuit"><span class="circuit-dot" :class="{cooling:routerStatus.circuitOpen}"></span>熔断器：{{routerStatus.circuitOpen?'熔断冷却中':'健康'}}<span class="muted">{{routerStatus.circuitOpen?'已自动回退，冷却后恢复探测':'异常请求自动安全回退'}}</span></div>
+  <div class="telemetry-circuit"><span class="circuit-dot" :class="{cooling:routerStatus.circuitOpen}"></span>熔断器：{{routerStatus.circuitOpen?'熔断冷却中':'健康'}}<span class="muted">{{routerStatus.circuitOpen?'已自动回退，冷却后恢复探测':'异常请求自动安全回退'}}</span><span v-if="escalationFeedbackCount!==null" class="engine-status" data-testid="router-escalation-count">升档反馈 {{number(escalationFeedbackCount)}}</span></div>
   <div class="telemetry-metrics"><div><span>总路由决策数</span><strong>{{number(routerStatus.totalDecisions)}}</strong></div><div><span>实际命中数</span><strong>{{number(routerStatus.appliedCount)}}</strong></div><div><span>安全回退数</span><strong>{{number(routerStatus.fallbackCount)}}</strong></div><div><span>平均耗时</span><strong>{{routerStatus.avgLatencyMs==null?'未知':Number(routerStatus.avgLatencyMs).toFixed(1)}} <small>ms</small></strong></div></div>
   <div class="telemetry-distribution"><h3>档位命中分布</h3><div v-for="tier in routerTiers" :key="tier.key" class="telemetry-tier" :data-tier="tier.key"><div><span>{{tier.name}} <small>{{tier.key}}</small></span><span>{{number(routerStatus.tierCounts?.[tier.key]??0)}} <small>· {{tierPercent(tier.key).toFixed(1)}}%</small></span></div><div class="telemetry-track"><span :style="{width:tierPercent(tier.key)+'%'}"></span></div></div></div>
   <p class="muted telemetry-footnote">引擎累计观测{{routerStatus.shadowObservedCount?` · 影子观测 ${number(routerStatus.shadowObservedCount)} 次`:''}} · {{routerCanaryActive?`金丝雀灰度生效中（白名单 ${number(routerStatus.canaryUserCount??1)} 个账号，其余账号保持影子观测）。`:routerStatus.shadowOnly?'影子模式仅观测，不改变实际执行模型。':'实际费用以供应商账单为准。'}}</p>
@@ -70,4 +134,6 @@ onBeforeUnmount(()=>{closed=true;epoch++})
 .metrics-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:20px 0}.panel{min-width:0;margin-bottom:20px;padding:24px;border:1px solid var(--yb-border);border-radius:16px;background:var(--yb-bg-surface);box-shadow:0 2px 8px #0f172a03}.panel h2{font-size:17px;margin:0 0 12px;color:var(--yb-ink);letter-spacing:-.025em}.panel strong{font-size:23px;font-variant-numeric:tabular-nums;color:var(--yb-ink)}.panel p{line-height:1.7;margin:10px 0}.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.muted,small{color:var(--yb-ink-muted);font-size:13px}small{display:block;margin-top:5px}.notice{background:#fff4da;padding:16px;border-radius:12px;margin-bottom:16px}.error{color:#a92e2e}.event-table{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}td,th{text-align:left;padding:12px;border-bottom:1px solid var(--yb-border);vertical-align:top}th{background:var(--yb-bg-subtle);color:var(--yb-ink-secondary);font-weight:600}tbody tr:hover{background:var(--yb-bg-canvas)}code{font-size:11px;font-family:var(--yb-font-mono)}textarea{width:100%;margin:12px 0;box-sizing:border-box;padding:13px 15px;border:1px solid var(--yb-border-strong);border-radius:12px;color:var(--yb-ink);background:var(--yb-bg-surface);transition:border-color var(--yb-motion),box-shadow var(--yb-motion);resize:vertical}textarea:focus{outline:none;border-color:var(--yb-accent);box-shadow:0 0 0 3px var(--yb-accent-ring)}button{border:1px solid transparent;border-radius:8px;background:var(--yb-accent);color:white;padding:10px 15px;cursor:pointer;transition:background var(--yb-motion),box-shadow var(--yb-motion)}button:hover:not(:disabled){background:var(--yb-accent-hover)}button.secondary{background:var(--yb-bg-surface);color:var(--yb-ink-secondary);border-color:var(--yb-border)}button.secondary:hover:not(:disabled){background:var(--yb-bg-hover)}button:focus-visible{outline:3px solid var(--yb-accent-ring);outline-offset:2px}button:disabled{opacity:.55;cursor:default}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
 .telemetry-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.telemetry-eyebrow{display:block;color:var(--yb-accent);font-size:10px;font-weight:650;letter-spacing:.12em;margin-bottom:8px}.telemetry-heading h2{margin-bottom:0}.engine-status{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--yb-border);border-radius:999px;padding:6px 10px;font-size:12px;color:var(--yb-ink-muted);background:var(--yb-bg-subtle)}.engine-status i,.circuit-dot{height:6px;width:6px;display:inline-block;border-radius:50%;background:#94a3b8}.engine-status.enabled{background:var(--yb-accent-soft);border-color:var(--yb-router-flash-border);color:var(--yb-accent)}.engine-status.enabled i{background:var(--yb-accent)}.telemetry-circuit{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;margin:20px 0;color:var(--yb-ink-secondary)}.telemetry-circuit .muted{font-size:12px}.circuit-dot{background:#10b981}.circuit-dot.cooling{background:#94a3b8}.telemetry-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.profiler-grid{margin-top:16px}.telemetry-metrics>div{border:1px solid var(--yb-border);border-radius:12px;padding:16px;background:var(--yb-bg-canvas);min-width:0}.telemetry-metrics>div>span{display:block;color:var(--yb-ink-muted);font-size:12px;margin-bottom:10px}.telemetry-metrics strong{font-size:24px;overflow-wrap:anywhere}.telemetry-metrics small{display:inline;font-size:12px;font-weight:400}.telemetry-distribution{margin-top:24px}.telemetry-distribution h3{font-size:13px;color:var(--yb-ink);margin:0 0 14px}.telemetry-tier+.telemetry-tier{margin-top:14px}.telemetry-tier>div:first-child{display:flex;justify-content:space-between;gap:12px;font-size:12px;font-variant-numeric:tabular-nums;color:var(--yb-ink-secondary)}.telemetry-tier small{display:inline;font-size:11px;margin-left:4px}.telemetry-track{height:6px;border-radius:999px;background:var(--yb-bg-subtle);margin-top:7px;overflow:hidden}.telemetry-track>span{display:block;height:100%;border-radius:inherit;background:var(--yb-accent)}.telemetry-tier[data-tier="local"] .telemetry-track>span{background:#10b981}.telemetry-tier[data-tier="pro"] .telemetry-track>span{background:#8b5cf6}.telemetry-tier[data-tier="abstain"] .telemetry-track>span{background:#94a3b8}.panel .telemetry-footnote{margin:20px 0 0;font-size:12px}.panel .telemetry-empty{margin:18px 0 0;padding:16px;border-radius:12px;background:var(--yb-bg-canvas)}
 @media(max-width:800px){.metrics-grid{grid-template-columns:1fr}.telemetry-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.panel{padding:18px}}@media(max-width:420px){.telemetry-metrics{gap:8px}.telemetry-metrics>div{padding:12px}.telemetry-metrics strong{font-size:21px}.telemetry-tier small{font-size:10px}.telemetry-tier>div:first-child{font-size:11px}}
+.trace-panel{overflow-wrap:anywhere}.trace-filters,.trace-export{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:18px 0}.trace-filters button{border-radius:999px;font-size:12px}.trace-list{display:grid;gap:10px}.trace-item{min-width:0;border:1px solid var(--yb-border);border-radius:12px;overflow:hidden}.trace-row{width:100%;display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr) auto;gap:14px;align-items:center;text-align:left;border-radius:0;background:var(--yb-bg-canvas);color:var(--yb-ink);padding:14px}.trace-row:hover:not(:disabled){background:var(--yb-bg-hover)}.trace-row>*{min-width:0}.trace-row code{overflow-wrap:anywhere;color:var(--yb-ink-muted)}.trace-model{font-size:13px}.trace-summary{font-size:12px;font-variant-numeric:tabular-nums}.trace-status{border-radius:999px;padding:5px 8px;font-size:11px;background:#ecfdf5;color:#047857}.trace-status.abnormal{background:#fff4da;color:#92400e}.trace-detail{padding:18px;border-top:1px solid var(--yb-border)}.waterfall-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--yb-ink-muted);font-variant-numeric:tabular-nums;margin-bottom:18px}.waterfall-span+.waterfall-span{margin-top:18px}.span-heading{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px}.span-heading small{margin-top:0;font-size:11px}.waterfall-track{position:relative;height:12px;border-radius:4px;background:repeating-linear-gradient(to right,var(--yb-bg-subtle) 0,var(--yb-bg-subtle) calc(25% - 1px),var(--yb-border) calc(25% - 1px),var(--yb-border) 25%);overflow:hidden;margin:8px 0}.waterfall-bar{position:absolute;top:0;height:100%;border-radius:3px;background:var(--yb-accent);min-width:1px}.span-router{background:#8b5cf6}.span-rag{background:#0d9488}.span-memory{background:#0891b2}.span-tool{background:#d97706}.span-verify{background:#64748b}.span-meta{display:flex;gap:5px;flex-wrap:wrap}.metadata-chip{max-width:100%;box-sizing:border-box;padding:3px 6px;border-radius:5px;background:var(--yb-bg-subtle);font-size:10px;color:var(--yb-ink-secondary);overflow-wrap:anywhere}.export-preview{min-width:0;padding:12px;background:var(--yb-bg-canvas);border:1px solid var(--yb-border);border-radius:8px}.export-preview p{font-size:12px}.export-preview pre{max-height:300px;overflow:auto;margin:0}.trace-export button{max-width:100%}
+@media(max-width:600px){.trace-row{grid-template-columns:auto minmax(0,1fr) auto;gap:10px}.trace-row code{grid-column:1 / 3;grid-row:2}.trace-row>span:last-child{grid-column:3;grid-row:2;justify-self:end}.trace-detail{padding:12px}.trace-filters{gap:6px}.trace-filters button{padding:9px 11px}.span-heading{font-size:11px}.trace-panel h2{line-height:1.5}}
 </style>

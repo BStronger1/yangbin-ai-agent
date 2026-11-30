@@ -1,3 +1,4 @@
+import { codeSearch, formatCodeSearch, repoMap, gitInspect, gitRollbackFile } from './repo-nav.mjs';
 import { FileOperations, atomicReplace, fileHash } from './file-operations.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -45,9 +46,9 @@ export class ToolRuntime {
   cancel() { for (const waiter of this.pending.values()) waiter(false, 'cancelled'); this.pending.clear(); for(const settle of this.workPermissions.values())settle(false); }
   async requireWorkPermission(name) {
     if (!this.workPurpose) return;
-    const read=['ping','read','list','search'].includes(name);
+    const read=['ping','read','list','search','code_search','repo_map','git_inspect'].includes(name);
     const verify=this.workPurpose==='PROPOSE_PATCH' && this.allowWorkTests && (this.allowShell || this.publicTests) && ['verify_tests','test_snapshot'].includes(name);
-    if (!read && !verify && !(this.workPurpose==='PROPOSE_PATCH' && ['write','edit'].includes(name))) throw new Error('Action outside Work transfer scope');
+    if (!read && !verify && !(this.workPurpose==='PROPOSE_PATCH' && ['write','edit','git_rollback'].includes(name))) throw new Error('Action outside Work transfer scope');
     const requestId=randomUUID();
     const approved=await new Promise(resolve=>{
       const settle=value=>{clearTimeout(timer);this.workPermissions.delete(requestId);resolve(value===true);};
@@ -64,7 +65,7 @@ export class ToolRuntime {
     if (++this.count > 80) { const error = new Error('Tool limit reached (80 per turn)'); this.onLimit(error); throw error; }
     const shell = name === 'bash' || name === 'verify_tests';
     if (shell && !this.allowShell && !(name === 'verify_tests' && this.publicTests)) throw new Error(this.shellRequested ? this.sandbox.reason : 'Shell execution is disabled');
-    if (!force && (this.approvalMode === 'allow' || (this.approvalMode === 'on-risk' && !['write', 'edit'].includes(name) && !shell))) return this.requireWorkPermission(name);
+    if (!force && (this.approvalMode === 'allow' || (this.approvalMode === 'on-risk' && !['write', 'edit', 'git_rollback'].includes(name) && !shell))) return this.requireWorkPermission(name);
     const approvalId = randomUUID();
     const reason = shell ? '在禁网隔离环境的只读工作区快照中运行验证命令；更改不会写回工作区。' : '当前模式要求确认本次工具操作。';
     const resolution = await new Promise(resolve => {
@@ -88,7 +89,7 @@ export class ToolRuntime {
   }
   async execute(name, args, callId = randomUUID()) {
     const tracker = this.verification;
-    const write = tracker && ['write', 'edit'].includes(name);
+    const write = tracker && ['write', 'edit', 'git_rollback'].includes(name);
     if (write && typeof args.path==='string' && tracker.protects(path.posix.normalize(args.path))) throw new Error('Required test definition is frozen; modify the implementation or add a separate reproduction.');
     if (write) tracker.beginWrite();
     let succeeded = false;
@@ -112,7 +113,19 @@ export class ToolRuntime {
       this.emit({ type: 'tool_start', toolCallId: callId, toolName: name, arguments: args });
       let output; let fullOutput; let details = {};
       this.signal?.throwIfAborted();
-      if (name === 'list') {
+      if (name === 'code_search') {
+        const result = await codeSearch({...args,workspace:this.workspace,resolve:this.resolve.bind(this),signal:this.signal});
+        output = formatCodeSearch(result);
+      } else if (name === 'repo_map') {
+        const result = await repoMap({...args,workspace:this.workspace,resolve:this.resolve.bind(this),signal:this.signal});
+        output = result.text;
+      } else if (name === 'git_inspect') {
+        output = await gitInspect({...args,workspace:this.workspace,signal:this.signal});
+      } else if (name === 'git_rollback') {
+        const receipt = await gitRollbackFile({...args,workspace:this.workspace,resolve:this.resolve.bind(this),signal:this.signal,onDispatch:()=>this.dispatched.add(callId)});
+        details.rollback = receipt;
+        output = JSON.stringify(receipt);
+      } else if (name === 'list') {
         const location = await this.resolve(args.path || '.');
         const entries = await fs.readdir(location, { withFileTypes: true });
         const visible = entries.filter(x => !protectedPart(x.name) && !x.isSymbolicLink());
@@ -175,7 +188,7 @@ export class ToolRuntime {
       } else if (name === 'bash') {this.dispatched.add(callId);output = await this.runCommand(args);}
       else throw new Error('Unknown tool');
       this.signal?.throwIfAborted();
-      if (['read', 'list', 'bash'].includes(name)) {
+      if (['read', 'list', 'bash', 'code_search', 'repo_map', 'git_inspect'].includes(name)) {
         fullOutput ??= String(output);
         // Preserve the pre-existing tool's bounded output; never claim unlimited capture.
         const bounded = boundedText(fullOutput, LIMIT);

@@ -1,7 +1,10 @@
 <script setup>
 import { computed, ref } from 'vue'
-const props = defineProps({ decision: { type: Object, default: null } })
+import { api } from '../workspace-api'
+const props = defineProps({ decision: { type: Object, default: null }, allowEscalation: { type: Boolean, default: true } })
+const emit = defineEmits(['escalate'])
 const expanded = ref(false)
+const feedbackPending = ref(false)
 const intents = {
   coding_debug_repair: '代码调试与修复', general_chat_qa: '通用对话问答',
   knowledge_rag_query: '知识库检索', local_file_workspace_op: '本地工作区操作',
@@ -16,6 +19,27 @@ const tiers = [
   { tier: 'abstain', key: 'abstain', label: 'Abstain', short: '已安全回退' },
 ]
 const budgets = { economy: '省钱', balanced: '均衡', quality: '高质量' }
+const canEscalate = computed(() => props.allowEscalation && ['local', 'flash'].includes(props.decision?.tier) && props.decision?.intent !== 'out_of_scope_or_unsafe')
+const requestIdPattern = /^[a-f0-9]{32}$/
+const traceIdPattern = /^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/
+async function escalate() {
+  if (!canEscalate.value || feedbackPending.value) return
+  const decision = props.decision
+  // Feedback is a closed operational schema: never send prompts, model output or arbitrary decision fields.
+  const feedback = {
+    requestId: typeof decision.requestId === 'string' && requestIdPattern.test(decision.requestId) ? decision.requestId : null,
+    traceId: typeof decision.traceId === 'string' && traceIdPattern.test(decision.traceId) ? decision.traceId : null,
+    originalTier: decision.tier, requestedTier: decision.tier === 'local' ? 'flash' : 'pro',
+    intent: Object.hasOwn(intents, decision.intent) ? decision.intent : 'unknown',
+    budgetMode: Object.hasOwn(budgets, decision.budgetMode) ? decision.budgetMode : 'balanced',
+    reason: 'user_escalate_retry',
+  }
+  feedbackPending.value = true
+  emit('escalate', decision)
+  try { await api.post('/ai/router/feedback', feedback, { timeout: 3000 }) }
+  catch { /* Older servers and offline fixtures may omit feedback; retry remains usable. */ }
+  finally { feedbackPending.value = false }
+}
 const reasons = { timeout: '路由响应超时', circuit_open: '路由引擎正在冷却', router_abstain: '路由器选择谨慎回退', tier_unconfigured: '目标档位暂未配置', network_error: '路由连接暂不可用', invalid_response: '路由响应暂不可用', invalid_schema: '路由响应暂不可用' }
 const fallback = computed(() => Boolean(props.decision?.fallbackReason && props.decision.fallbackReason !== 'autoregressive_fallback') || props.decision?.tier === 'abstain')
 const tier = computed(() => fallback.value ? 'fallback' : tiers.find(item => item.tier === props.decision?.tier || item.key === props.decision?.chosenModel)?.tier || 'fallback')
@@ -56,11 +80,13 @@ const candidates = computed(() => tiers.map(item => {
       <p v-if="decision.shadowOnly" class="router-note">影子观测：仅记录路由建议，本轮仍使用默认模型，预估降本尚未实际应用。</p>
       <p v-if="fallback" class="router-note" data-testid="router-fallback">{{ reasons[decision.fallbackReason] || '路由暂不可用' }}（{{ decision.fallbackReason || 'abstain' }}）。已静默回退至默认云端模型，保障体验不中断。</p>
       <p v-else-if="decision.fallbackReason === 'autoregressive_fallback'" class="router-note">快速推理暂不可用，已切换常规推理路径，保留本轮路由选择。</p>
+      <button v-if="canEscalate" type="button" class="router-escalate" data-testid="router-escalate" :disabled="feedbackPending" @click="escalate">换强模型重答</button>
     </section>
   </details>
 </template>
 
 <style scoped>
+.router-escalate{margin-top:14px;padding:6px 10px;border:1px solid var(--yb-border);border-radius:8px;background:transparent;color:var(--yb-ink-secondary);font:inherit;cursor:pointer}.router-escalate:hover:not(:disabled){color:var(--yb-accent);background:var(--yb-bg-subtle)}.router-escalate:focus-visible{outline:3px solid var(--yb-accent-ring);outline-offset:2px}.router-escalate:disabled{opacity:.55;cursor:default}
 .smart-router{--tier-bg:var(--yb-router-fallback-bg);--tier-ink:var(--yb-router-fallback-ink);--tier-border:var(--yb-router-fallback-border);max-width:100%;margin:12px 0 18px;color:var(--yb-ink-secondary);font-size:12px}
 .router-local{--tier-bg:var(--yb-router-local-bg);--tier-ink:var(--yb-router-local-ink);--tier-border:var(--yb-router-local-border)}.router-flash{--tier-bg:var(--yb-router-flash-bg);--tier-ink:var(--yb-router-flash-ink);--tier-border:var(--yb-router-flash-border)}.router-pro{--tier-bg:var(--yb-router-pro-bg);--tier-ink:var(--yb-router-pro-ink);--tier-border:var(--yb-router-pro-border)}
 .router-badge{display:flex;width:fit-content;max-width:100%;box-sizing:border-box;align-items:center;flex-wrap:wrap;gap:7px;padding:8px 11px;list-style:none;border:1px solid var(--yb-border);border-radius:16px;background:var(--yb-bg-surface);cursor:pointer;transition:border-color var(--yb-motion),box-shadow var(--yb-motion)}

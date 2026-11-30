@@ -26,18 +26,23 @@ public class KnowledgeDocuments {
     private final VectorStore store;
     private final Path root;
     private final ObjectMapper json;
+    private final HybridRetrievalEngine engine;
     public KnowledgeDocuments(@Qualifier("loveAppVectorStore") VectorStore store, LoveAppDocumentLoader loader,
             ObjectMapper json,@Value("${app.rag.upload-dir:tmp/knowledge}") String directory) throws IOException {
-        this.store=store;this.json=json;this.root=Path.of(directory);Files.createDirectories(root);
+        this(store,loader,json,directory,new HybridRetrievalEngine());
+    }
+    @Autowired
+    public KnowledgeDocuments(@Qualifier("loveAppVectorStore") VectorStore store, LoveAppDocumentLoader loader,
+            ObjectMapper json,@Value("${app.rag.upload-dir:tmp/knowledge}") String directory, HybridRetrievalEngine engine) throws IOException {
+        this.store=store;this.json=json;this.engine=engine;this.root=Path.of(directory);Files.createDirectories(root);
         var groups=new TreeMap<String,StringBuilder>();
-        var counts=new HashMap<String,Integer>();
-        for(var doc:loader.loadMarkdowns()) counts.merge(doc.getMetadata().get("filename").toString(),chunks("builtin","",doc.getText()).size(),Integer::sum);
         for(var doc:loader.loadMarkdowns()) groups.computeIfAbsent(doc.getMetadata().get("filename").toString(),k->new StringBuilder()).append(doc.getText()).append("\n");
-        groups.forEach((name,text)->entries.put("builtin-"+name,new Entry("builtin-"+name,name,text.toString(),"READY",counts.get(name),true,"","public")));
+        groups.forEach((name,text)->{String id="builtin-"+name;var docs=engine.chunkDocument(id,name,text.toString(),"public");
+            entries.put(id,new Entry(id,name,text.toString(),"READY",docs.size(),true,"","public"));engine.upsertDocument(id,docs);});
         try(var files=Files.list(root)) {
             for(Path file:files.filter(p->p.getFileName().toString().matches("(?:blog-)?[a-f0-9-]{36}\\.json")).toList()) {
                 Entry e=json.readValue(file.toFile(),Entry.class);
-                try { index(e); } catch(Exception ex) { entries.put(e.id(),new Entry(e.id(),e.filename(),e.text(),"FAILED",0,false,"索引失败，请重试",e.owner())); }
+                try { index(e); } catch(Exception ex) { synchronized(store){store.delete(chunkIds(e));engine.removeDocument(e.id());} entries.put(e.id(),new Entry(e.id(),e.filename(),e.text(),"FAILED",0,false,"索引失败，请重试",e.owner())); }
             }
         }
     }
@@ -67,13 +72,10 @@ public class KnowledgeDocuments {
         if(text.isBlank()||text.length()>60000||text.indexOf('\0')>=0)throw new IllegalArgumentException("没有可索引文本或超过 60000 字符；扫描 PDF 请先 OCR");
         Entry e=new Entry(UUID.randomUUID().toString(),name,text,"INDEXING",0,false,"",UserContext.current().id());
         entries.put(e.id(),e);
-        try {index(e);save(entries.get(e.id()));return detail(e.id());}
-        catch(Exception ex){synchronized(store){store.delete(chunkIds(e));}entries.remove(e.id());throw new IllegalStateException("文档索引失败，未保存，请稍后重试",ex);}
-    }
-    private List<Document> chunks(String id,String name,String text){
-        List<Document> out=new ArrayList<>();
-        for(int start=0;start<text.length();start+=520){out.add(new Document(id+"-"+start,text.substring(start,Math.min(start+600,text.length())),Map.of("filename",name,"documentId",id,"offset",start)));if(start+600>=text.length())break;}
-        return out;
+        synchronized(store){
+            try {index(e);save(entries.get(e.id()));return detail(e.id());}
+            catch(Exception ex){try{store.delete(chunkIds(e));}catch(Exception cleanup){if(cleanup!=ex)ex.addSuppressed(cleanup);}engine.removeDocument(e.id());entries.remove(e.id());throw new IllegalStateException("文档索引失败，未保存，请稍后重试",ex);}
+        }
     }
     private void checkQuota() {
         if(entries.values().stream().filter(e->!e.builtin()&&visible(e)).count()>=100)throw new IllegalArgumentException("最多保存 100 个上传文档");
@@ -94,12 +96,15 @@ public class KnowledgeDocuments {
             try {
                 store.add(staged);
                 save(ready);
+                if (before != null && (!before.filename().equals(filename) || !before.text().equals(markdown))) store.delete(chunkIds(before));
+                engine.upsertDocument(id,staged);
+                entries.put(id,ready);
             } catch (Exception failure) {
-                store.delete(staged.stream().map(Document::getId).toList());
+                try{store.delete(staged.stream().map(Document::getId).toList());}catch(Exception cleanup){if(cleanup!=failure)failure.addSuppressed(cleanup);}
+                if(before!=null){try{store.add(indexedChunks(before));}catch(Exception restore){if(restore!=failure)failure.addSuppressed(restore);}try{save(before);}catch(Exception restore){if(restore!=failure)failure.addSuppressed(restore);}engine.upsertDocument(id,indexedChunks(before));}
+                else {engine.removeDocument(id);Files.deleteIfExists(root.resolve(id+".json"));}
                 throw new IOException("文章索引未完成，请稍后重试", failure);
             }
-            if (before != null && (!before.filename().equals(filename) || !before.text().equals(markdown))) store.delete(chunkIds(before));
-            entries.put(id, ready);
         }
         return ready;
     }
@@ -108,7 +113,7 @@ public class KnowledgeDocuments {
         String version = e.id().startsWith("blog-")
                 ? "-" + UUID.nameUUIDFromBytes((e.filename() + "\0" + e.text()).getBytes(StandardCharsets.UTF_8))
                 : "";
-        return chunks(e.id(),e.filename(),e.text()).stream().map(d -> {
+        return engine.chunkDocument(e.id(),e.filename(),e.text(),e.owner()).stream().map(d -> {
             var metadata = new HashMap<>(d.getMetadata());
             metadata.put("owner",e.owner());
             return new Document(d.getId() + version,d.getText(),metadata);
@@ -118,7 +123,7 @@ public class KnowledgeDocuments {
     private void index(Entry e){
         var docs=indexedChunks(e);
         entries.put(e.id(),new Entry(e.id(),e.filename(),e.text(),"INDEXING",docs.size(),false,"",e.owner()));
-        synchronized(store){store.add(docs);}
+        synchronized(store){store.add(docs);engine.upsertDocument(e.id(),docs);}
         entries.put(e.id(),new Entry(e.id(),e.filename(),e.text(),"READY",docs.size(),false,"",e.owner()));
     }
     private void save(Entry e)throws IOException{
@@ -127,10 +132,18 @@ public class KnowledgeDocuments {
     }
     public synchronized void delete(String id)throws IOException{
         Entry e=detail(id);if(e.builtin())throw new IllegalArgumentException("内置文档不可删除");
-        Files.deleteIfExists(root.resolve(e.id()+".json"));synchronized(store){store.delete(chunkIds(e));}entries.remove(id);
+        synchronized(store){
+            try{store.delete(chunkIds(e));Files.deleteIfExists(root.resolve(e.id()+".json"));}
+            catch(Exception failure){try{store.add(indexedChunks(e));}catch(Exception restore){if(restore!=failure)failure.addSuppressed(restore);}throw new IOException("删除索引失败",failure);}
+            engine.removeDocument(id);entries.remove(id);
+        }
     }
     public synchronized Entry reindex(String id)throws IOException{
         Entry e=detail(id);if(e.builtin())throw new IllegalArgumentException("内置文档随应用启动建立索引");
-        try {index(e);save(detail(id));return detail(id);}catch(Exception ex){entries.put(id,new Entry(e.id(),e.filename(),e.text(),"FAILED",0,false,"索引失败，请重试",e.owner()));throw new IllegalStateException("索引失败",ex);}
+        synchronized(store){try {index(e);save(detail(id));return detail(id);}catch(Exception ex){
+            if("READY".equals(e.state())){try{store.add(indexedChunks(e));}catch(Exception restore){if(restore!=ex)ex.addSuppressed(restore);}engine.upsertDocument(id,indexedChunks(e));entries.put(id,e);}
+            else{try{store.delete(chunkIds(e));}catch(Exception cleanup){if(cleanup!=ex)ex.addSuppressed(cleanup);}engine.removeDocument(id);entries.put(id,new Entry(e.id(),e.filename(),e.text(),"FAILED",0,false,"索引失败，请重试",e.owner()));}
+            throw new IllegalStateException("索引失败",ex);
+        }}
     }
 }

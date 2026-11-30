@@ -84,10 +84,35 @@ public class SmartRouterClient implements AutoCloseable {
         double latency = number(root, "router_latency_ms", 0, Double.MAX_VALUE), saving = number(root, "estimated_saving_pct", 0, 100);
         if (!root.path("promoted").isBoolean()) throw new Failure("invalid_schema");
         boolean promoted = root.path("promoted").booleanValue();
-        double threshold = switch (budget) { case "economy" -> 0; case "quality" -> .85; default -> .5; };
-        int rawIndex = MODELS.indexOf(raw);
-        String expected = !raw.equals("abstain") && joint < threshold ? MODELS.get(Math.min(2, rawIndex + 1)) : raw;
-        if (!chosen.equals(expected) || promoted != !raw.equals(chosen)) throw new Failure("invalid_schema");
+        String policy = root.has("decoding_policy") ? string(root, "decoding_policy") : "threshold";
+        if (policy.equals("threshold")) {
+            // Preserve validation of older servers which omit the policy field entirely.
+            double threshold = switch (budget) { case "economy" -> 0; case "quality" -> .85; default -> .5; };
+            int rawIndex = MODELS.indexOf(raw);
+            String expected = !raw.equals("abstain") && joint < threshold ? MODELS.get(Math.min(2, rawIndex + 1)) : raw;
+            if (!chosen.equals(expected) || promoted != !raw.equals(chosen)) throw new Failure("invalid_schema");
+        } else if (policy.equals("eu_decode")) {
+            double temperature = number(root, "calibration_temperature", .1, 10);
+            boolean abstain = raw.equals("abstain") || intent.equals("out_of_scope_or_unsafe");
+            if (abstain) {
+                if (!chosen.equals("abstain") || promoted) throw new Failure("invalid_schema");
+            } else {
+                if (chosen.equals("abstain") || promoted != (MODELS.indexOf(chosen) > MODELS.indexOf(raw)))
+                    throw new Failure("invalid_schema");
+                JsonNode calibrated = root.path("calibrated_probs");
+                if (!calibrated.isObject() || calibrated.size() != MODELS.size()) throw new Failure("invalid_schema");
+                // Verify the declared calibration without repeating model inference.
+                double total = 0;
+                Map<String,Double> scaled = new LinkedHashMap<>();
+                for (String candidate : MODELS) {
+                    double value = Math.exp(Math.log(Math.max(number(root.path("candidate_probs"), candidate, 0, 1), 1e-12)) / temperature);
+                    scaled.put(candidate, value); total += value;
+                }
+                for (String candidate : MODELS)
+                    if (Math.abs(number(calibrated, candidate, 0, 1) - scaled.get(candidate) / total) > 1e-6)
+                        throw new Failure("invalid_schema");
+            }
+        } else throw new Failure("invalid_schema");
         JsonNode probabilities = root.path("candidate_probs");
         if (!probabilities.isObject() || probabilities.size() != MODELS.size()) throw new Failure("invalid_schema");
         Map<String,Double> values = new LinkedHashMap<>();

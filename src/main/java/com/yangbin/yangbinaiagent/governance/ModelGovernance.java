@@ -20,6 +20,8 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Single-instance, durable admission ledger. No prompts, keys, endpoints or exception bodies are stored. */
 @Service
 public class ModelGovernance {
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private TaskTraceStore traceStore;
+    public void setTraceStore(TaskTraceStore traceStore) { this.traceStore = traceStore; }
     public record Limits(int accountConcurrency,int globalConcurrency,int dailyRequests,long dailyTokens,int outputTokens) {}
     public record Lease(String traceId,String owner,String day) {}
     public record LatencyProfile(int sampleCount,int ttftSampleCount,int tpotSampleCount,int routerSampleCount,
@@ -50,6 +52,33 @@ public class ModelGovernance {
     private record Pending(Lease lease,Long input,Long output,String status,Long ttftMs) {}
     private final ObjectMapper json; private final Path root; private final Clock clock; private final Limits limits;
     @Value("${app.coding.admin-daily-tokens:0}") private long adminDailyTokens;
+    @Value("${app.governance.daily-usd-cap:0}") private double dailyUsdCap;
+    public synchronized void setDailyUsdCap(double cap) {
+        if(!Double.isFinite(cap)||cap<0)throw new IllegalArgumentException("Invalid daily USD cap");
+        dailyUsdCap=cap;
+    }
+    /** Frozen pricing-v2-verified-20261127 peak, uncached USD / 1M tokens.
+     * Local Qwen has zero incremental API spend; GPU amortization needs elapsed time and is excluded.
+     * These estimates are not current provider invoices. Unknown models or usage remain unknown.
+     */
+    public static Double estimateCostUsd(String model,Long inTok,Long outTok) {
+        if(model==null||valid(inTok)==null||valid(outTok)==null)return null;
+        double input,output;
+        switch(model.toLowerCase(Locale.ROOT)) {
+            case "qwen3-4b", "qwen/qwen3-4b" -> {input=0;output=0;}
+            case "deepseek-v4.1-flash", "deepseek-v4.1-flash-1017" -> {input=0.30;output=1.20;}
+            case "deepseek-v4-pro", "deepseek-v4-pro-0813" -> {input=1.32;output=3.96;}
+            default -> {return null;}
+        }
+        return inTok/1_000_000.0*input+outTok/1_000_000.0*output;
+    }
+    public synchronized double estimatedUsdSpent() {
+        flushPending(); return estimatedUsdSpent(load(UserContext.current().id(),date()));
+    }
+    private static double estimatedUsdSpent(Day day) {
+        return day.events.stream().map(e->estimateCostUsd(e.model(),e.inputTokens(),e.outputTokens()))
+                .filter(Objects::nonNull).mapToDouble(Double::doubleValue).sum();
+    }
     private final Map<String,Day> days=new HashMap<>(); private final Map<String,Circuit> circuits=new HashMap<>();
     private final Map<String,Pending> pending=new LinkedHashMap<>();
     private final Map<String,Double> routerLatencyByRequest=new LinkedHashMap<>(64,0.75f,true){
@@ -105,6 +134,8 @@ public class ModelGovernance {
     public synchronized Lease reserve(String provider,String model,long reservedTokens) {
         flushPending();
         String owner=UserContext.current().id(),day=date();Limits limits=accountLimits();Day ledger=load(owner,day);
+        if(!Double.isFinite(dailyUsdCap)||dailyUsdCap<0)throw new Denied("费用上限配置不可用");
+        if(dailyUsdCap>0&&estimatedUsdSpent(ledger)>=dailyUsdCap)throw new Denied("今日估算费用已达上限，已触发成本熔断");
         if(reservedTokens<1||reservedTokens>limits.dailyTokens())throw new Denied("单次模型请求超过每日 Token 预算，请缩短上下文");
         if(active.size()>=limits.globalConcurrency()||owners.getOrDefault(owner,0)>=limits.accountConcurrency())throw new Denied("模型请求并发已满，请稍后重试");
         if(ledger.events.size()>=limits.dailyRequests())throw new Denied("今日模型请求次数已用完");
@@ -144,6 +175,7 @@ public class ModelGovernance {
             pending.remove(lease.traceId());active.remove(lease.traceId());owners.compute(lease.owner(),(k,v)->v==null||v<=1?null:v-1);
             Circuit c=circuits.computeIfAbsent(lease.owner()+":"+old.provider()+":"+old.model(),k->new Circuit());c.probe=false;
             if(status.equals("SUCCEEDED")){c.failures=0;c.until=0;}else if(status.equals("FAILED")||status.equals("UNKNOWN")){if(++c.failures>=3)c.until=clock.millis()+30000;}
+            if(traceStore!=null)try{traceStore.completeTrace(lease.owner(),done,"model_call",null,null);}catch(RuntimeException ignored){/* Optional replay must not change settled model accounting. */}
             return;
         }
     }

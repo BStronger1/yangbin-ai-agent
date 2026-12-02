@@ -7,8 +7,10 @@ import { randomUUID } from 'node:crypto';
 import { normalizeTestTarget } from './repair-verification.mjs';
 import { boundedText } from './context-store.mjs';
 
+import { protectedPart, resolveWorkspacePath } from './workspace-path.mjs';
+import { runUiVisualCheck } from './ui-visual-check.mjs';
+
 const LIMIT = 64 * 1024;
-const protectedPart = part => /^\.coding-write-/i.test(part) || /^(\.git|\.ssh|\.aws|\.codex|\.pi|node_modules)$/i.test(part) || /^\.env(?:\.|$)/i.test(part) || /^(credentials|auth|secrets)(?:\.|$)/i.test(part) || /\.(pem|key|p12|pfx)$/i.test(part);
 export class ToolRuntime {
   constructor({ workspace, approvalMode = 'on-risk', allowShell = false, emit = () => {}, signal, contextStore, onLimit = () => {}, approvalTimeoutMs = 300000, execution, fileJournal, operationCheckpoint }) {
     if (!['ask', 'on-risk', 'allow'].includes(approvalMode)) throw new Error('Invalid approval mode');
@@ -25,23 +27,7 @@ export class ToolRuntime {
   }
   async init() { this.workspace = await fs.realpath(this.workspace); if(this.fileOperations && (this.fileOperations.directory===this.workspace || this.fileOperations.directory.startsWith(this.workspace+path.sep)))throw Error('Operation journal must be outside workspace'); this.sandbox = await sandboxStatus(); this.shellRequested = this.allowShell; this.allowShell = this.allowShell && this.sandbox.available; }
   async resolve(input, allowMissing = false) {
-    if (typeof input !== 'string' || !input || input.includes('\0')) throw new Error('A relative workspace path is required');
-    if (path.isAbsolute(input) || /^[a-zA-Z]:/.test(input) || input.includes(':') || input.includes('\\')) throw new Error('Only relative paths with / separators are allowed');
-    const parts = input.split('/').filter(x => x && x !== '.');
-    if (parts.some(x => x === '..' || /[. ]$/.test(x) || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(x) || protectedPart(x))) throw new Error('Protected path or workspace escape rejected');
-    const result = path.resolve(this.workspace, ...parts);
-    if (result !== this.workspace && !result.startsWith(this.workspace + path.sep)) throw new Error('Workspace escape rejected');
-    let current = this.workspace;
-    for (const part of parts) {
-      current = path.join(current, part);
-      try {
-        const stat = await fs.lstat(current);
-        if (stat.isSymbolicLink() || (!stat.isDirectory() && stat.nlink > 1)) throw new Error('Linked paths are not allowed');
-        const real = await fs.realpath(current);
-        if (real !== this.workspace && !real.startsWith(this.workspace + path.sep)) throw new Error('Workspace escape rejected');
-      } catch (e) { if (!(allowMissing && e.code === 'ENOENT')) throw e; }
-    }
-    return result;
+    return resolveWorkspacePath(this.workspace, input, allowMissing);
   }
   cancel() { for (const waiter of this.pending.values()) waiter(false, 'cancelled'); this.pending.clear(); for(const settle of this.workPermissions.values())settle(false); }
   async requireWorkPermission(name) {
@@ -65,6 +51,7 @@ export class ToolRuntime {
     if (++this.count > 80) { const error = new Error('Tool limit reached (80 per turn)'); this.onLimit(error); throw error; }
     const shell = name === 'bash' || name === 'verify_tests';
     if (shell && !this.allowShell && !(name === 'verify_tests' && this.publicTests)) throw new Error(this.shellRequested ? this.sandbox.reason : 'Shell execution is disabled');
+    if (name === 'ui_visual_check' && !force) return this.requireWorkPermission(name);
     if (!force && (this.approvalMode === 'allow' || (this.approvalMode === 'on-risk' && !['write', 'edit', 'git_rollback'].includes(name) && !shell))) return this.requireWorkPermission(name);
     const approvalId = randomUUID();
     const reason = shell ? '在禁网隔离环境的只读工作区快照中运行验证命令；更改不会写回工作区。' : '当前模式要求确认本次工具操作。';
@@ -113,7 +100,11 @@ export class ToolRuntime {
       this.emit({ type: 'tool_start', toolCallId: callId, toolName: name, arguments: args });
       let output; let fullOutput; let details = {};
       this.signal?.throwIfAborted();
-      if (name === 'code_search') {
+      if (name === 'ui_visual_check') {
+        const result = await runUiVisualCheck({workspaceRoot:this.workspace, target:args.target, viewports:args.viewports, phase:args.phase});
+        this.emit({type:'visual_check', ...result});
+        details.visualCheck = result; output = JSON.stringify(result);
+      } else if (name === 'code_search') {
         const result = await codeSearch({...args,workspace:this.workspace,resolve:this.resolve.bind(this),signal:this.signal});
         output = formatCodeSearch(result);
       } else if (name === 'repo_map') {

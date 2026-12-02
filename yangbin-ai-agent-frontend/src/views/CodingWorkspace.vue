@@ -10,6 +10,8 @@ import StudioIcon from '../components/StudioIcon.vue'
 import ReplyMarkdown from '../components/ReplyMarkdown.vue'
 import ReasoningEffort from '../components/ReasoningEffort.vue'
 import CodingTurn from '../components/CodingTurn.vue'
+import VisionAttachmentHint from '../components/VisionAttachmentHint.vue'
+import { clipboardImages, supportsVision } from '../vision'
 import CodingRecovery from '../components/CodingRecovery.vue'
 import LocalCandidateReceipts from '../components/LocalCandidateReceipts.vue'
 import CodingMemory from '../components/CodingMemory.vue'
@@ -95,6 +97,29 @@ async function copyPreview() {
 const chatId = ref(''), chatHistory = ref([])
 const conversation = ref(null), promptInput = ref(null), chatMessages = ref([]), chatEvents = ref([]), chatRunning = ref(false)
 const pending = ref(null), fileEditing = ref(false), filePath = ref(''), fileContent = ref(''), fileSaving = ref(false)
+const imageInput = ref(null), images = ref([]), imageUploading = ref(false), imageError = ref('')
+let imageGeneration = 0
+function clearImages() { imageGeneration++; images.value = []; imageUploading.value = false; imageError.value = '' }
+async function uploadImages(files) {
+  if (mode.value !== 'work' || loading.value || busy.value || running.value || pending.value || imageUploading.value) return
+  const selected = Array.from(files || []), token = imageGeneration, owner = ownerId()
+  if (!selected.length) return
+  imageError.value = ''
+  if (images.value.length + selected.length > 3) { imageError.value = '每轮最多附加 3 张截图'; return }
+  if (selected.some(file => !['image/png', 'image/jpeg'].includes(file.type))) { imageError.value = '截图仅支持 PNG / JPG'; return }
+  if (selected.some(file => !file.size || file.size > 1024 * 1024)) { imageError.value = '每张截图须大于 0 且不超过 1 MB'; return }
+  imageUploading.value = true
+  try {
+    for (const file of selected) {
+      const result = await codingApi.uploadImage(file)
+      if (disposed || token !== imageGeneration || owner !== ownerId()) return
+      if (!images.value.some(image => image.id === result.id)) images.value.push(result)
+    }
+  } catch (e) { if (token === imageGeneration && owner === ownerId()) imageError.value = errorMessage(e) }
+  finally { if (token === imageGeneration) imageUploading.value = false }
+}
+function selectImages(event) { const files = Array.from(event.target.files || []); event.target.value = ''; void uploadImages(files) }
+function pasteImages(event) { void uploadImages(clipboardImages(event)) }
 const modelCatalog = ref({ profiles: [], providers: [], defaultModelId: 'system' }), selectedModels = ref({ work: 'system', chat: 'system' })
 const selectedEfforts = ref({work:'',chat:''})
 const modelPickerOpen = ref(false), modelsLoading = ref(true), modelsError = ref(''), capabilitiesLoading = ref(false)
@@ -227,6 +252,8 @@ const effectiveModelId = computed(() => {
   return pending.value?.modelProfileId || (workRunning.value ? session.value?.turns?.at(-1)?.modelProfileId || 'system' : selectedModels.value.work)
 })
 const selectedProfile = computed(() => modelCatalog.value.profiles.find(profile => profile.id === effectiveModelId.value))
+const visionSupported = computed(() => capabilitiesModelId.value === effectiveModelId.value && typeof capabilities.value?.visionSupported === 'boolean'
+  ? capabilities.value.visionSupported : supportsVision(modelCatalog.value, effectiveModelId.value))
 const selectedModelValid = computed(() => effectiveModelId.value === 'system' ? modelCatalog.value.systemEnabled !== false : Boolean(selectedProfile.value))
 const effortLevels = computed(() => selectedProfile.value?.reasoningEfforts || [])
 const modelLabel = computed(() => effectiveModelId.value === 'system' ? '系统默认' : selectedProfile.value?.name || session.value?.turns?.at(-1)?.modelSnapshot?.name || '模型不可用')
@@ -279,12 +306,13 @@ watch(() => pendingApprovals.value.map(a => a.approvalId).join(','), () => { app
 const turns = computed(() => {
   const grouped = new Map()
   for (const event of session.value?.events || []) {
-    if (!grouped.has(event.turnId)) grouped.set(event.turnId, { text: [], events: [], teamEvents: [] })
+    if (!grouped.has(event.turnId)) grouped.set(event.turnId, { text: [], events: [], teamEvents: [], visualChecks: [] })
     const group = grouped.get(event.turnId)
     if (event.type === 'text_delta') group.text.push(event.delta ?? event.text ?? '')
     else if (['tool_start', 'tool_end', 'error'].includes(event.type)) group.events.push(event)
     else if (['task', 'team'].includes(event.type)) group.teamEvents.push(event)
     else if (event.type === 'repair_verification') group.verification = event
+    else if (event.type === 'visual_check') group.visualChecks.push(event)
     else if (event.type === 'model_attempt') {
       if (event.phase === 'LOCAL_REJECTED') group.attemptMessage = event.reason === 'BUDGET_LIMIT'
         ? '当前预算不足，本次模型请求尚未发送。' : '本次模型请求未获准，尚未发送。请核对账号额度及授权。'
@@ -294,7 +322,7 @@ const turns = computed(() => {
   }
   return (session.value?.turns || []).map(turn => {
     const group = grouped.get(turn.id)
-    return { ...turn, text: group?.text.join('') || '', events: group?.events || [], teamEvents: group?.teamEvents || [], verification: group?.verification, attemptMessage:group?.attemptMessage }
+    return { ...turn, text: group?.text.join('') || '', events: group?.events || [], teamEvents: group?.teamEvents || [], visualChecks: group?.visualChecks || [], verification: group?.verification, attemptMessage:group?.attemptMessage }
   })
 })
 const suggestions = computed(() => mode.value === 'chat' ? [
@@ -346,7 +374,7 @@ const id = () => globalThis.crypto?.randomUUID?.() || 'xxxxxxxx-xxxx-4xxx-yxxx-x
 const pendingKey = sessionId => `coding-pending:${auth.user?.id || auth.user?.username}:${sessionId}`
 function rememberPending() { if (session.value) { if (pending.value) sessionStorage.setItem(pendingKey(session.value.id), JSON.stringify(pending.value)); else sessionStorage.removeItem(pendingKey(session.value.id)) } }
 function clearPendingIfAccepted() {
-  if (pending.value && session.value?.turns?.some(turn => turn.id === pending.value.requestId || turn.requestId === pending.value.requestId)) { pending.value = null; rememberPending(); writeWorkspace('coding', codingDraftKey(), '', workspaceAccount); draft.value = '' }
+  if (pending.value && session.value?.turns?.some(turn => turn.id === pending.value.requestId || turn.requestId === pending.value.requestId)) { pending.value = null; clearImages(); rememberPending(); writeWorkspace('coding', codingDraftKey(), '', workspaceAccount); draft.value = '' }
 }
 async function scrollBottom(force = false) { const area = conversation.value; const near = !area || area.scrollHeight - area.scrollTop - area.clientHeight < 130; await nextTick(); if (pageVisible.value && conversation.value && (force || near)) conversation.value.scrollTop = conversation.value.scrollHeight }
 function applySession(value) {
@@ -383,6 +411,7 @@ async function refreshSession() {
 }
 async function loadHistory() { const owner = auth.user?.id || auth.user?.username; const value = await codingApi.sessions(); if (!disposed && owner === (auth.user?.id || auth.user?.username)) sessions.value = value }
 async function loadSession(sessionId) {
+  clearImages()
   saveWorkspace(); restoringWorkspace = true; const token = ++generation; stopPoll(); busy.value = false; session.value = null; pending.value = null; openedFile.value = null; changes.value = []; files.value = []; filePanel.value = false; fileEditing.value = false; fileContent.value = ''; error.value = ''; draft.value = ''
   if (!sessionId) { writeWorkspace('coding', 'last', null); restoreWorkspace(); return }
   loading.value = true
@@ -429,7 +458,7 @@ async function recoverChat(cid = chatId.value, failures = 0) {
     legacyPoll = setTimeout(() => recoverChat(cid, failures + 1), 2500)
   }
 }
-async function newTask(nextMode = mode.value) { if (busy.value || running.value || !(await allowNavigation())) return; fileEditing.value = false; policy.value = 'on-risk'; projectName.value = ''; closeChat(); chatId.value = ''; chatHistory.value = []; chatMessages.value = []; chatEvents.value = []; draft.value = ''; error.value = ''; historyOpen.value = false; router.push({ path: nextMode === 'chat' ? '/super-agent' : '/coding', query: {} }) }
+async function newTask(nextMode = mode.value) { if (busy.value || running.value || !(await allowNavigation())) return; clearImages(); fileEditing.value = false; policy.value = 'on-risk'; projectName.value = ''; closeChat(); chatId.value = ''; chatHistory.value = []; chatMessages.value = []; chatEvents.value = []; draft.value = ''; error.value = ''; historyOpen.value = false; router.push({ path: nextMode === 'chat' ? '/super-agent' : '/coding', query: {} }) }
 function selectMode(nextMode) { if (nextMode !== mode.value) newTask(nextMode) }
 function openSession(item) { if (busy.value) return; historyOpen.value = false; router.push({ path: '/coding', query: { session: item.id } }) }
 async function createProject() {
@@ -440,7 +469,7 @@ async function createProject() {
 }
 async function send() {
   if (!pending.value && (!selectedModelValid.value || modelsLoading.value || modelsError.value)) return
-  if (!draft.value.trim() || busy.value || running.value) return
+  if (!draft.value.trim() || busy.value || running.value || imageUploading.value) return
   if (mode.value === 'chat') { sendChat(); return }
   if (!workAvailable.value || !projectId.value || (recoveryNeeded.value && !recoveryReady.value)) return
   if (isLocal.value && executionMode.value === 'team') { error.value = '本机目录暂不支持团队执行，请选择单 Agent 模式。'; return }
@@ -455,12 +484,12 @@ async function send() {
       await replaceWorkspaceRoute({ session: created.id, ...(grant ? {transfer:grant.id} : {}) })
     }
     const currentId = session.value.id
-    if (!pending.value) pending.value = { requestId: id(), prompt: draft.value.trim(), executionMode: executionMode.value, ...(analysisOnly.value ? {analysisOnly:true} : {}), ...(grant ? {transferId:grant.id,analysisOnly:analysisOnly.value,requiredTests:grant.allowTests && !analysisOnly.value ? requiredTestPaths.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(target=>({target,runner:target.endsWith('.py')?'pytest':'node'})) : []} : {}), ...(isLocal.value ? {localClientId:localClientId()} : {}), revision: session.value.revision, approvalMode: requestedPolicy, modelProfileId: effectiveModelId.value, reasoningEffort: selectedEfforts.value.work || null }
+    if (!pending.value) pending.value = { requestId: id(), prompt: draft.value.trim(), ...(images.value.length ? {imageIds: images.value.map(image => image.id)} : {}), executionMode: executionMode.value, ...(analysisOnly.value ? {analysisOnly:true} : {}), ...(grant ? {transferId:grant.id,analysisOnly:analysisOnly.value,requiredTests:grant.allowTests && !analysisOnly.value ? requiredTestPaths.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(target=>({target,runner:target.endsWith('.py')?'pytest':'node'})) : []} : {}), ...(isLocal.value ? {localClientId:localClientId()} : {}), revision: session.value.revision, approvalMode: requestedPolicy, modelProfileId: effectiveModelId.value, reasoningEffort: selectedEfforts.value.work || null }
     if(isLocal.value && !localDirectory.value?.candidateDevice && pending.value.approvalMode === 'allow') await authorizeDesktopTask(localDirectory.value,currentId,pending.value.requestId)
     rememberPending()
     const value = await codingApi.turn(currentId, { ...pending.value })
     if (disposed || token !== generation || session.value?.id !== currentId) return
-    applySession(value); pending.value = null; rememberPending(); draft.value = ''; if (grant) await replaceWorkspaceRoute({session:currentId}); await loadHistory(); scrollBottom(true); schedulePoll()
+    applySession(value); pending.value = null; clearImages(); rememberPending(); draft.value = ''; if (grant) await replaceWorkspaceRoute({session:currentId}); await loadHistory(); scrollBottom(true); schedulePoll()
   } catch (e) {
     if (disposed || token !== generation) return
     if (e.response?.status >= 400 && e.response?.status < 500) { pending.value = null; rememberPending(); error.value = isLocal.value ? localError(e) : errorMessage(e) }
@@ -594,8 +623,8 @@ watch(() => [liveRoute.path, liveRoute.query], ([path, query], [previousPath]) =
 }, { flush: 'sync' })
 watch(() => route.query.chat, value => { if (mode.value !== 'chat' || value === chatId.value) return; closeChat(); if (typeof value === 'string') openChat(value); else { generation++; chatId.value = ''; chatMessages.value = []; chatEvents.value = [] } })
 watch(() => route.query.session, value => { if (value !== session.value?.id) loadSession(typeof value === 'string' ? value : null) })
-watch(() => mode.value, () => { modelPickerOpen.value = false; generation++; closeChat(); chatMessages.value = []; chatEvents.value = []; chatId.value=''; chatHistory.value=[]; draft.value = ''; policyOpen.value = false; error.value = ''; filePanel.value = false; if (mode.value === 'chat') { stopPoll(); session.value = null; pending.value = null } else refreshCapabilities() })
-watch(() => auth.user?.id || auth.user?.username, (_, previousOwner) => { disconnectLocal(); saveWorkspace(); restoringWorkspace = true; workspaceAccount = auth.user?.id || auth.user?.username; for (const currentMode of ['work','chat']) { try { sessionStorage.removeItem(modelPreferenceKey(previousOwner, currentMode)) } catch {} } modelGeneration++; capabilityGeneration++; modelPickerOpen.value = false; modelCatalog.value = { profiles: [], providers: [], defaultModelId: 'system' }; selectedModels.value = { work: 'system', chat: 'system' }; selectedEfforts.value={work:'',chat:''}; executionMode.value='auto'; chatModelSnapshot.value = null; capabilitiesModelId.value = ''; generation++; busy.value = false; fileSaving.value = false; closeChat(); stopPoll(); session.value = null; sessions.value = []; projects.value = []; draft.value = ''; pending.value = null; chatMessages.value = []; chatEvents.value = []; chatId.value=''; chatHistory.value=[]; projectId.value = ''; projectName.value = ''; openedFile.value = null; files.value = []; changes.value = []; filePanel.value = false; fileEditing.value = false; fileContent.value = ''; projectOpen.value = false; historyOpen.value = false; policyOpen.value = false; capabilities.value = null; restoringWorkspace = false })
+watch(() => mode.value, () => { clearImages(); modelPickerOpen.value = false; generation++; closeChat(); chatMessages.value = []; chatEvents.value = []; chatId.value=''; chatHistory.value=[]; draft.value = ''; policyOpen.value = false; error.value = ''; filePanel.value = false; if (mode.value === 'chat') { stopPoll(); session.value = null; pending.value = null } else refreshCapabilities() })
+watch(() => auth.user?.id || auth.user?.username, (_, previousOwner) => { clearImages(); disconnectLocal(); saveWorkspace(); restoringWorkspace = true; workspaceAccount = auth.user?.id || auth.user?.username; for (const currentMode of ['work','chat']) { try { sessionStorage.removeItem(modelPreferenceKey(previousOwner, currentMode)) } catch {} } modelGeneration++; capabilityGeneration++; modelPickerOpen.value = false; modelCatalog.value = { profiles: [], providers: [], defaultModelId: 'system' }; selectedModels.value = { work: 'system', chat: 'system' }; selectedEfforts.value={work:'',chat:''}; executionMode.value='auto'; chatModelSnapshot.value = null; capabilitiesModelId.value = ''; generation++; busy.value = false; fileSaving.value = false; closeChat(); stopPoll(); session.value = null; sessions.value = []; projects.value = []; draft.value = ''; pending.value = null; chatMessages.value = []; chatEvents.value = []; chatId.value=''; chatHistory.value=[]; projectId.value = ''; projectName.value = ''; openedFile.value = null; files.value = []; changes.value = []; filePanel.value = false; fileEditing.value = false; fileContent.value = ''; projectOpen.value = false; historyOpen.value = false; policyOpen.value = false; capabilities.value = null; restoringWorkspace = false })
 onMounted(async () => {
   const owner = auth.user?.id || auth.user?.username
   const results = await Promise.allSettled([codingApi.capabilities(), codingApi.projects(), codingApi.sessions(), modelApi.list()])
@@ -634,7 +663,7 @@ onActivated(() => {
   if (mode.value === 'chat' && chatRunning.value && !source) void recoverChat()
 })
 onMounted(() => { window.addEventListener('beforeunload', warnLocalClose); document.addEventListener('visibilitychange', saveHiddenDraft); topbarObserver = new ResizeObserver(() => { if (topbar.value) topbarHeight.value = topbar.value.getBoundingClientRect().height }); if (topbar.value) topbarObserver.observe(topbar.value) })
-onBeforeUnmount(() => { topbarObserver?.disconnect(); window.removeEventListener('beforeunload', warnLocalClose); document.removeEventListener('visibilitychange', saveHiddenDraft); disconnectLocal(); saveWorkspace(); disposed = true; modelGeneration++; capabilityGeneration++; generation++; closeChat(); stopPoll() })
+onBeforeUnmount(() => { clearImages(); topbarObserver?.disconnect(); window.removeEventListener('beforeunload', warnLocalClose); document.removeEventListener('visibilitychange', saveHiddenDraft); disconnectLocal(); saveWorkspace(); disposed = true; modelGeneration++; capabilityGeneration++; generation++; closeChat(); stopPoll() })
 </script>
 
 <template>
@@ -717,12 +746,21 @@ onBeforeUnmount(() => { topbarObserver?.disconnect(); window.removeEventListener
       </section>
 <CodingRecovery v-if="recoveryNeeded" :key="selectedProject.id" :project-id="selectedProject.id" @ready="recoveryReady=$event" />
       <form class="coding-composer" @submit.prevent="send" data-testid="coding-composer">
-        <textarea ref="promptInput" v-model="draft" rows="2" maxlength="16000" :disabled="busy || Boolean(pending)" :placeholder="mode === 'work' ? '描述你要完成的工作，或继续当前任务…' : '给 历史智能体对话发消息…'" aria-label="消息内容" data-testid="coding-prompt" @keydown="promptKeys"></textarea>
+        <textarea ref="promptInput" v-model="draft" rows="2" maxlength="16000" :disabled="busy || Boolean(pending)" :placeholder="mode === 'work' ? '描述你要完成的工作，或继续当前任务…' : '给 历史智能体对话发消息…'" aria-label="消息内容" data-testid="coding-prompt" @keydown="promptKeys" @paste="pasteImages"></textarea>
+        <template v-if="mode === 'work'">
+          <div v-if="images.length" class="coding-image-chips" data-testid="coding-image-chips">
+            <span v-for="image in images" :key="image.id"><img :src="codingApi.imageUrl(image.id)" :alt="image.name"/><span>{{image.name}}</span><button type="button" :disabled="busy || running || !!pending || imageUploading" :aria-label="'移除截图 ' + image.name" @click="images = images.filter(item => item.id !== image.id)">×</button></span>
+          </div>
+          <VisionAttachmentHint :attachments="images" :supported="visionSupported" />
+          <p v-if="imageError" class="coding-image-error" role="alert" data-testid="coding-image-error">{{imageError}}</p>
+          <p v-if="imageUploading" class="coding-image-note" role="status">正在上传截图…</p>
+        </template>
         <div class="coding-composer-toolbar"><div class="composer-controls">
+          <template v-if="mode === 'work'"><input ref="imageInput" type="file" accept="image/png,image/jpeg" multiple hidden data-testid="coding-image-input" @change="selectImages"/><button type="button" class="composer-chip" :disabled="loading || busy || running || !!pending || imageUploading || images.length >= 3" title="PNG / JPG，每张 ≤ 1 MB，最多 3 张；支持 Ctrl+V 粘贴" data-testid="coding-image-upload" @click="imageInput?.click()">截图 {{images.length}}/3</button></template>
           <template v-if="mode === 'work'"><span class="composer-chip environment-chip" title="文件操作限定所选项目；本机目录需要保持页面打开"><StudioIcon name="layout" :size="17" />{{ workspaceLabel }}</span><div class="project-control"><button type="button" class="composer-chip project-chip" :disabled="Boolean(session) || busy" :aria-expanded="projectOpen" @click="projectOpen ? closeProject() : projectOpen = true" data-testid="project-picker"><StudioIcon name="folder" :size="17" /><span>{{ selectedProject?.name || '选择项目' }}</span><span>⌄</span></button><div v-if="projectOpen" ref="projectPanel" role="dialog" aria-label="选择项目" class="composer-popover project-popover"><h2>选择项目</h2><button type="button" aria-label="关闭项目选择" @click="closeProject">关闭</button><button v-for="project in projects" :key="project.id" type="button" @click="chooseProject(project.id)"><StudioIcon name="folder" :size="17" />{{ project.name }}{{ project.source === 'local' ? ' · 本机' : '' }}<StudioIcon v-if="projectId === project.id" name="check" :size="16" /></button><p v-if="!projects.length" class="muted">创建项目后即可开始编码</p><div class="create-project"><input v-model="projectName" maxlength="80" placeholder="新项目名称" aria-label="新项目名称" @keydown="projectKeys" /><button type="button" :disabled="!projectName.trim() || projectBusy" @click="createProject" data-testid="create-project">创建</button></div><small>新建空白项目，文件保存在服务端。</small><button type="button" :disabled="projectBusy || !supportsLocal" @click="addLocalProject" data-testid="add-local-project"><StudioIcon name="folder" :size="17" />添加本机文件夹</button><small>绑定所选目录后，支持候选的桌面执行器会保留原文件。</small><small v-if="!supportsLocal">当前浏览器不支持目录授权，请用桌面 Chrome/Edge 通过 HTTPS 打开。</small></div></div><div class="policy-control"><button type="button" class="composer-chip" :disabled="running || busy || Boolean(pending)" :aria-expanded="policyOpen" @click="policyOpen = !policyOpen" data-testid="approval-policy"><StudioIcon name="check" :size="17" />{{ policyLabel }}<span>⌄</span></button><div v-if="policyOpen" ref="policyPanel" role="dialog" aria-label="审批策略" class="composer-popover policy-popover"><label style="display:block;padding:12px">执行方式<select v-model="executionMode" :disabled="running || busy || Boolean(pending)" aria-label="执行方式" data-testid="execution-mode" style="display:block;width:100%;margin-top:8px"><option v-for="item in executionModes" :key="item.id" :value="item.id" :disabled="isLocal && item.id === 'team'">{{ item.label }}</option></select><small>服务端按权限和剩余预算执行；团队需可用执行器。审批规则独立设置。</small></label><button type="button" aria-label="关闭审批策略" @click="policyOpen = false">关闭</button><button v-for="item in policies" :key="item.id" type="button" :disabled="running || busy || Boolean(pending)" :class="{ selected: item.id === policy }" @click="policy = item.id; policyOpen = false" :data-testid="`policy-${item.id}`"><StudioIcon :name="item.id === 'ask' ? 'person' : item.id === 'allow' ? 'spark' : 'check'" :size="19" /><span><strong>{{ item.label }}</strong><small>{{ item.detail }}</small></span><StudioIcon v-if="item.id === policy" name="check" :size="18" /></button></div></div></template>
           <span v-else class="composer-chip"><StudioIcon name="spark" :size="17" />历史智能体对话</span>
           <div class="model-picker-control"><button type="button" class="composer-chip model-picker-trigger" :disabled="running || busy || Boolean(pending) || modelsLoading" :aria-expanded="modelPickerOpen" @click="modelPickerOpen = !modelPickerOpen" data-testid="model-picker"><StudioIcon name="spark" :size="16" /><span>{{ modelsLoading ? '加载模型…' : modelLabel }}</span><span>⌄</span></button><div v-if="modelPickerOpen" ref="modelPanel" role="dialog" aria-label="选择模型" class="composer-popover model-picker-popover"><button type="button" aria-label="关闭模型选择" @click="modelPickerOpen = false">关闭</button><p>为{{ mode === 'work' ? 'Coding Agent' : '历史对话' }}选择模型</p><button v-if="modelCatalog.systemEnabled !== false" type="button" :class="{ selected: effectiveModelId === 'system' }" @click="chooseModel('system')" data-testid="model-option-system"><span><strong>系统默认</strong><small>使用当前部署的模型配置</small></span><StudioIcon v-if="effectiveModelId === 'system'" name="check" :size="16" /></button><button v-for="profile in modelCatalog.profiles" :key="profile.id" type="button" :disabled="mode === 'work' && profile.codingSupported === false" :class="{ selected: effectiveModelId === profile.id }" @click="chooseModel(profile.id)" :data-testid="`model-option-${profile.id}`"><span><strong>{{ profile.name }}</strong><small>{{ profile.model }}</small><small v-if="mode === 'work' && profile.codingSupported === false">{{profile.codingUnavailableReason || '此模型未支持编程工具调用'}}</small></span><StudioIcon v-if="effectiveModelId === profile.id" name="check" :size="16" /></button><button type="button" class="model-manage-link" @click="openModelManager" data-testid="model-manage"><StudioIcon name="plus" :size="16" />前往总设置</button></div></div><ReasoningEffort :model-value="selectedEfforts[mode]" :levels="effortLevels" :disabled="running || busy || Boolean(pending) || modelsLoading" @update:model-value="chooseEffort"/><RouterLink to="/skills?tab=skills" class="composer-link"><StudioIcon name="layers" :size="17" />技能</RouterLink><RouterLink to="/mcp" class="composer-link"><StudioIcon name="plug" :size="17" />插件</RouterLink>
-        </div><button v-if="running" type="button" class="coding-stop" :disabled="busy" aria-label="停止任务" @click="cancel" data-testid="coding-cancel"><span></span></button><button v-else type="submit" class="coding-send" :disabled="busy || (recoveryNeeded && !recoveryReady) || modelsLoading || Boolean(modelsError) || (!pending && !selectedModelValid) || !draft.trim() || (mode === 'work' && (!workAvailable || !projectId))" :aria-label="pending ? '重试原消息' : '发送消息'" data-testid="coding-send"><StudioIcon name="arrow" :size="21" /></button></div>
+        </div><button v-if="running" type="button" class="coding-stop" :disabled="busy" aria-label="停止任务" @click="cancel" data-testid="coding-cancel"><span></span></button><button v-else type="submit" class="coding-send" :disabled="busy || imageUploading || (recoveryNeeded && !recoveryReady) || modelsLoading || Boolean(modelsError) || (!pending && !selectedModelValid) || !draft.trim() || (mode === 'work' && (!workAvailable || !projectId))" :aria-label="pending ? '重试原消息' : '发送消息'" data-testid="coding-send"><StudioIcon name="arrow" :size="21" /></button></div>
       </form>
       <p class="composer-footnote">{{ mode === 'work' ? (isLocal ? (desktop ? '本机项目 · 独立候选与持久回执' : '本机项目 · 只读分析，请保持页面打开') : capabilities?.shellEnabled ? '服务端项目文件 · 隔离命令执行已启用（无网络、只读项目快照）' : '当前支持项目文件读取与编辑 · 命令执行未启用或隔离环境不可用') : '当前对话由 历史智能体对话执行 · 历史按账号保存，可从历史列表恢复' }}</p>
     </footer>

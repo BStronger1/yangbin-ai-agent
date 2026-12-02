@@ -28,7 +28,9 @@ public class CodingService {
     }
     public record SessionInput(String projectId,String title,String approvalMode) {}
     public record TestTarget(String runner,String target) {}
-    public record TurnInput(String requestId,String prompt,int revision,String approvalMode,String modelProfileId,String reasoningEffort,String executionMode,String localClientId,String transferId,boolean analysisOnly,List<TestTarget> requiredTests) {
+    public record TurnInput(String requestId,String prompt,int revision,String approvalMode,String modelProfileId,String reasoningEffort,String executionMode,String localClientId,String transferId,boolean analysisOnly,List<TestTarget> requiredTests,List<String> imageIds) {
+        public TurnInput { imageIds=CodingImages.validateIds(imageIds); }
+        public TurnInput(String requestId,String prompt,int revision,String approvalMode,String modelProfileId,String reasoningEffort,String executionMode,String localClientId,String transferId,boolean analysisOnly,List<TestTarget> requiredTests) {this(requestId,prompt,revision,approvalMode,modelProfileId,reasoningEffort,executionMode,localClientId,transferId,analysisOnly,requiredTests,null);}
         public TurnInput(String requestId,String prompt,int revision,String approvalMode,String modelProfileId,String reasoningEffort,String executionMode,String localClientId,String transferId,boolean analysisOnly) {this(requestId,prompt,revision,approvalMode,modelProfileId,reasoningEffort,executionMode,localClientId,transferId,analysisOnly,null);}
         public TurnInput(String requestId,String prompt,int revision,String approvalMode,String modelProfileId,String reasoningEffort,String executionMode,String localClientId,String transferId) {this(requestId,prompt,revision,approvalMode,modelProfileId,reasoningEffort,executionMode,localClientId,transferId,false);}
         public TurnInput(String requestId,String prompt,int revision,String approvalMode,String modelProfileId,String reasoningEffort,String executionMode,String localClientId) {this(requestId,prompt,revision,approvalMode,modelProfileId,reasoningEffort,executionMode,localClientId,null);}
@@ -37,7 +39,10 @@ public class CodingService {
     public record FileInfo(String path,long size) {}
     public record FileContent(String path,String content) {}
     public record Change(String path,String before,String after,String kind) {}
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
     public static class Turn {
+        public List<CodingImageRef> images;
+        public VisualSelfHealSummary visualSelfHeal;
         public String id,prompt,status,createdAt,approvalMode,modelProfileId,requestedModelProfileId,requestedReasoningEffort,executionMode;
         public String transferId,workPurpose;
         public boolean analysisOnly,candidateUnavailable;
@@ -49,6 +54,7 @@ public class CodingService {
         public Turn(){}
         Turn(String id,String prompt,String mode){this.id=id;this.prompt=prompt;this.status="RUNNING";this.createdAt=now();this.approvalMode=mode;}
     }
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
     public static class Session {
         public String id,projectId,title,approvalMode,status,createdAt,updatedAt;
         public int revision;
@@ -57,9 +63,12 @@ public class CodingService {
     }
     private static final int FILE_LIMIT=262144,MAX_FILES=1000,MAX_SNAPSHOT=8*1024*1024;
     private static final Set<String> ACTIVE=Set.of("RUNNING","WAITING_APPROVAL");
-    private static final Set<String> EVENT_TYPES=Set.of("text_delta","tool_start","tool_end","approval_required","approval_resolved","status","error","usage","sandbox","context","strategy","task","team","mcp","a2a","repair_verification","model_attempt","tool_settlement");
+    private static final Set<String> EVENT_TYPES=Set.of("text_delta","tool_start","tool_end","approval_required","approval_resolved","status","error","usage","sandbox","context","strategy","task","team","mcp","a2a","repair_verification","model_attempt","tool_settlement","visual_check");
     private static final Set<String> DENIED_SEGMENTS=Set.of(".git",".env","node_modules",".ssh",".aws",".codex",".pi");
     private final ObjectMapper json;private final Path root;private final CodingRuntime runtime;private final boolean shellEnabled;private final ModelProfileService modelProfiles;
+    private final CodingImages codingImages;
+    @Autowired(required=false) private com.yangbin.yangbinaiagent.work.VisionFallbackClient visionFallback;
+    @Autowired(required=false) private com.yangbin.yangbinaiagent.governance.TaskTraceStore traceStore;
     private final ExecutorService executor=Executors.newVirtualThreadPerTaskExecutor();
     @org.springframework.beans.factory.annotation.Autowired(required=false) private com.yangbin.yangbinaiagent.governance.ModelGovernance governance;
     @Value("${app.coding.global-concurrency:8}") private int globalConcurrency=8;
@@ -71,7 +80,7 @@ public class CodingService {
     public CodingService(ObjectMapper json,CodingRuntime runtime,String dir,boolean shellEnabled)throws IOException {this(json,runtime,dir,shellEnabled,null);}
     @Autowired
     public CodingService(ObjectMapper json,CodingRuntime runtime,@Value("${app.coding.dir:tmp/coding}") String dir,@Value("${app.coding.shell-enabled:${CODING_SHELL_ENABLED:false}}") boolean shellEnabled,ModelProfileService modelProfiles)throws IOException {
-        this.json=json;this.runtime=runtime;this.shellEnabled=shellEnabled;this.modelProfiles=modelProfiles;this.root=Path.of(dir).toAbsolutePath().normalize();Files.createDirectories(root);
+        this.json=json;this.runtime=runtime;this.shellEnabled=shellEnabled;this.modelProfiles=modelProfiles;this.root=Path.of(dir).toAbsolutePath().normalize();Files.createDirectories(root);this.codingImages=new CodingImages(json,root);
         // Never replay a model request or approval after a Java process restart.
         try(var owners=Files.list(root)) {for(Path owner:owners.filter(p->Files.isDirectory(p,LinkOption.NOFOLLOW_LINKS)&&UserContext.validId(p.getFileName().toString())).toList()){
             Path sessions=owner.resolve("sessions");if(!Files.isDirectory(sessions,LinkOption.NOFOLLOW_LINKS))continue;
@@ -80,8 +89,10 @@ public class CodingService {
             }}
         }}
     }
+    public CodingImageRef uploadImage(org.springframework.web.multipart.MultipartFile file)throws IOException{return codingImages.upload(file);}
+    public CodingImages.Content imageContent(String id)throws IOException{return codingImages.content(id);}
     public Map<String,Object> capabilities(){try{return capabilities(null);}catch(IOException e){throw new IllegalStateException("模型配置暂不可用");}}
-    public Map<String,Object> capabilities(String modelProfileId)throws IOException{var selected=modelProfiles==null?null:modelProfiles.resolve(modelProfileId);var a=codingAvailability(selected);var sandbox=runtime.shellAvailability();return Map.of("available",a.available(),"reason",a.reason(),"model",a.model(),"shellEnabled",shellEnabled&&UserContext.current().admin()&&Boolean.TRUE.equals(sandbox.get("available")),"sandbox",sandbox);}
+    public Map<String,Object> capabilities(String modelProfileId)throws IOException{var selected=modelProfiles==null?null:modelProfiles.resolve(modelProfileId);var a=codingAvailability(selected);var sandbox=runtime.shellAvailability();return Map.of("available",a.available(),"reason",a.reason(),"model",a.model(),"visionSupported",visionSupported(selected),"shellEnabled",shellEnabled&&UserContext.current().admin()&&Boolean.TRUE.equals(sandbox.get("available")),"sandbox",sandbox);}
     public synchronized List<Project> projects()throws IOException {
         Path projects=ownerRoot().resolve("projects");Files.createDirectories(projects);var result=new ArrayList<Project>();
         try(var paths=Files.list(projects)){for(Path p:paths.filter(p->Files.isDirectory(p,LinkOption.NOFOLLOW_LINKS)).toList()){Path f=p.resolve("project.json");if(Files.isRegularFile(f,LinkOption.NOFOLLOW_LINKS))result.add(json.readValue(f.toFile(),Project.class));}}
@@ -139,6 +150,11 @@ public class CodingService {
         if(selected!=null&&!com.yangbin.yangbinaiagent.models.ModelReasoning.codingSupported(selected.snapshot().provider(),selected.snapshot().model()))return new CodingRuntime.Availability(false,"此模型的当前接口不支持 Coding 工具调用，请在总设置选择其他模型",selected.snapshot().model());
         return runtime.availability(selected);
     }
+    private boolean visionSupported(ModelProfileService.Resolved selected){
+        if(selected!=null&&selected.visionSupported()!=null)return selected.visionSupported();
+        try{var snapshot=selected==null?runtime.systemDestination():selected.snapshot();return com.yangbin.yangbinaiagent.models.ModelReasoning.visionSupported(snapshot.provider(),snapshot.model());}
+        catch(IllegalStateException unavailable){return false;}
+    }
     public ModelProfileService.Snapshot transferDestination(String profileId) throws IOException {
         var resolved=modelProfiles==null?null:modelProfiles.resolve(profileId);
         return resolved==null?runtime.systemDestination():resolved.snapshot();
@@ -156,7 +172,7 @@ public class CodingService {
                 throw new IllegalArgumentException("必验目标须为有效的相对测试文件路径");
         }
         var previous=s.turns.stream().filter(t->t.id.equals(input.requestId())).findFirst();
-        if(previous.isPresent()){if(!Objects.equals(Objects.requireNonNullElse(previous.get().requiredTests,List.of()),tests)||previous.get().analysisOnly!=input.analysisOnly()||!Objects.equals(previous.get().transferId,input.transferId())||!previous.get().prompt.equals(input.prompt())||!previous.get().approvalMode.equals(mode)||!executionMode(previous.get().executionMode).equals(executionMode)||!Objects.equals(Objects.toString(previous.get().requestedModelProfileId,""),Objects.toString(input.modelProfileId(),""))||!Objects.equals(effort(previous.get().requestedReasoningEffort),effort(input.reasoningEffort())))throw new IllegalStateException("请求ID已用于其他内容");return s;}
+        if(previous.isPresent()){if(!Objects.equals(previous.get().images==null?List.of():previous.get().images.stream().map(CodingImageRef::id).toList(),input.imageIds())||!Objects.equals(Objects.requireNonNullElse(previous.get().requiredTests,List.of()),tests)||previous.get().analysisOnly!=input.analysisOnly()||!Objects.equals(previous.get().transferId,input.transferId())||!previous.get().prompt.equals(input.prompt())||!previous.get().approvalMode.equals(mode)||!executionMode(previous.get().executionMode).equals(executionMode)||!Objects.equals(Objects.toString(previous.get().requestedModelProfileId,""),Objects.toString(input.modelProfileId(),""))||!Objects.equals(effort(previous.get().requestedReasoningEffort),effort(input.reasoningEffort())))throw new IllegalStateException("请求ID已用于其他内容");return s;}
         if(s.revision!=input.revision())throw new IllegalStateException("会话已更新，请刷新后发送");
         if(s.turns.size()>=100)throw new IllegalStateException("会话达到100轮上限，请新建任务");
         if(s.events.size()>19000)throw new IllegalStateException("会话事件达到上限，请新建任务");
@@ -165,6 +181,7 @@ public class CodingService {
         boolean recovered=requireRecoveryAccepted(s.projectId);
         var selected=modelProfiles==null?null:modelProfiles.resolve(input.modelProfileId(),input.reasoningEffort());
         var availability=codingAvailability(selected);if(!availability.available())throw new IllegalStateException(availability.reason());
+        var vision=CodingVisionInput.prepare(codingImages,input.imageIds(),!input.imageIds().isEmpty()&&visionSupported(selected),visionFallback);
         boolean readOnly=input.analysisOnly() || input.prompt().matches("(?is).*(只分析|仅分析|不要修改|不要改代码|只读分析|do not (?:edit|modify)|read.only analysis).*");
         String transfer=input.transferId(), purpose=readOnly?"ANALYZE":null, runtimePrompt=input.prompt();
         if(readOnly&&"team".equals(executionMode))throw new IllegalArgumentException("只读分析使用单 Agent");
@@ -193,7 +210,7 @@ public class CodingService {
             if(!local)workspace=domainState.resolve("candidate");
         }
         Path memoryFile=transfer==null&&memory!=null&&!"off".equals(longTermMemory)?memory.runtimeFile(s.projectId):null;
-        s.approvalMode=mode;s.status="RUNNING";s.revision++;var turn=new Turn(input.requestId(),input.prompt(),mode);turn.requiredTests=tests;turn.analysisOnly=input.analysisOnly();turn.transferId=transfer;turn.workPurpose=purpose;turn.executionMode=executionMode;turn.requestedModelProfileId=input.modelProfileId();turn.requestedReasoningEffort=effort(input.reasoningEffort());turn.modelProfileId=selected==null?ModelProfileService.SYSTEM:selected.snapshot().profileId();turn.modelSnapshot=selected==null?new ModelProfileService.Snapshot("system","系统默认","system","",availability.model(),"system"):selected.snapshot();s.turns.add(turn);s.updatedAt=now();save(s);
+        s.approvalMode=mode;s.status="RUNNING";s.revision++;var turn=new Turn(input.requestId(),input.prompt(),mode);turn.requiredTests=tests;turn.images=vision.images().isEmpty()?null:vision.images();turn.analysisOnly=input.analysisOnly();turn.transferId=transfer;turn.workPurpose=purpose;turn.executionMode=executionMode;turn.requestedModelProfileId=input.modelProfileId();turn.requestedReasoningEffort=effort(input.reasoningEffort());turn.modelProfileId=selected==null?ModelProfileService.SYSTEM:selected.snapshot().profileId();turn.modelSnapshot=selected==null?new ModelProfileService.Snapshot("system","系统默认","system","",availability.model(),"system"):selected.snapshot();s.turns.add(turn);s.updatedAt=now();save(s);
         // Persist the new running turn before consuming old recovery gates. A crash at
         // either boundary leaves a durable active turn that startup marks interrupted.
         try {consumeRecovery(s.projectId);s=session(id);}
@@ -202,7 +219,7 @@ public class CodingService {
         var options=new LinkedHashMap<String,Object>(Map.of("identity",Map.of("accountId",user.id(),"projectId",s.projectId,"sessionId",s.id,"taskId",turn.id,"agentId",UUID.randomUUID().toString()),"mode",executionMode,"localFiles",local,"recoveredFromInterruption",recovered,"fileJournalDir",domainState.resolve("operations").resolve(turn.id).toString(),"limits",Map.of("maxRequests",60,"maxTokens",1000000)));
         if(!tests.isEmpty())options.put("verificationObligations",tests.stream().map(t->Map.of("runner",t.runner(),"target",t.target(),"role","required")).toList());
         if(purpose!=null){options.put("workTransferPurpose",purpose);options.put("authorizeWorkTools",true);options.put("allowWorkTests",allowWorkTests);}
-        var request=new CodingRuntime.Request(id,workspace,domainState,runtimePrompt,mode,allowWorkTests||(purpose==null&&!local&&shellEnabled&&user.admin()&&Boolean.TRUE.equals(runtime.shellAvailability().get("available"))),selected,memoryFile,options);
+        var request=new CodingRuntime.Request(id,workspace,domainState,runtimePrompt,mode,allowWorkTests||(purpose==null&&!local&&shellEnabled&&user.admin()&&Boolean.TRUE.equals(runtime.shellAvailability().get("available"))),selected,memoryFile,options,vision);
         String requestTrace=org.slf4j.MDC.get("requestId");
         executor.submit(()->{try(var ignored=UserContext.open(user);var trace=org.slf4j.MDC.putCloseable("requestId",requestTrace)){execute(id,request,run);} });return s;
     }
@@ -213,7 +230,7 @@ public class CodingService {
         catch(Exception e){result="FAILED";message="Coding Agent 执行未完成，请检查已产生的文件与事件。不会自动重试。";}
         if("SUCCEEDED".equals(result)&&run.finalStatus!=null)result=run.finalStatus;
         for(var lease:run.leases.values())if(governance!=null)try{governance.finish(lease,null,null,"UNKNOWN");}catch(Exception settlementFailure){result="FAILED";message="模型账本结算暂不可用，新的模型调用已暂停；不会自动重试模型。";}
-        synchronized(this){try{Session s=session(id);if(ACTIVE.contains(s.status)){if(run.transferId==null&&"SUCCEEDED".equals(result)&&memory!=null&&!"off".equals(longTermMemory)){try{int count=memory.extract(s.projectId,s.id,s.turns.getLast().id,request.prompt());if(count>0)acceptEvent(id,Map.of("type","context","status","MEMORY_SAVED","count",count));s=session(id);}catch(Exception extractionFailure){acceptEvent(id,Map.of("type","context","status","MEMORY_SKIPPED","reason","STORE_UNAVAILABLE"));s=session(id);}}if(Files.exists(request.sessionDir().resolve("operations").resolve(s.turns.getLast().id).resolve("writer.lock"))){result="FAILED";message="文件操作需要恢复核对；不会重放旧操作。";}freezeCandidate(s);finish(s,result,message);save(s);}}catch(IOException ignored){}finally{active.remove(key(id),run);}}
+        synchronized(this){try{Session s=session(id);if(ACTIVE.contains(s.status)){if(run.transferId==null&&"SUCCEEDED".equals(result)&&memory!=null&&!"off".equals(longTermMemory)){try{int count=memory.extract(s.projectId,s.id,s.turns.getLast().id,request.prompt());if(count>0)acceptEvent(id,Map.of("type","context","status","MEMORY_SAVED","count",count));s=session(id);}catch(Exception extractionFailure){acceptEvent(id,Map.of("type","context","status","MEMORY_SKIPPED","reason","STORE_UNAVAILABLE"));s=session(id);}}if(Files.exists(request.sessionDir().resolve("operations").resolve(s.turns.getLast().id).resolve("writer.lock"))){result="FAILED";message="文件操作需要恢复核对；不会重放旧操作。";}freezeCandidate(s);finish(s,result,message);save(s);}if(traceStore!=null&&s.turns.getLast().visualSelfHeal!=null)try{traceStore.completeTaskTrace(UserContext.current().id(),s.turns.getLast().id,s.status);}catch(RuntimeException ignored){/* Optional telemetry. */}}catch(IOException ignored){}finally{active.remove(key(id),run);}}
     }
     private boolean isLocalProject(String id)throws IOException {
         workspace(id);return "local".equals(json.readValue(ownerRoot().resolve("projects").resolve(id).resolve("project.json").toFile(),Project.class).source());
@@ -348,7 +365,17 @@ public class CodingService {
     private synchronized void acceptEvent(String id,Map<String,Object> incoming)throws IOException {
         Session s=session(id);if(!ACTIVE.contains(s.status))return;String type=Objects.toString(incoming.get("type"),"");if(!EVENT_TYPES.contains(type))return;
         if(s.events.size()>=20000)throw new IOException("Event limit exceeded");
-        Map<String,Object> event=new LinkedHashMap<>(incoming);event.put("seq",s.events.size()+1);event.put("turnId",s.turns.getLast().id);event.put("createdAt",now());
+        Map<String,Object> event=new LinkedHashMap<>(incoming);
+        if("visual_check".equals(type)) {
+            VisualSelfHealSummary.Check check;
+            try { check=VisualSelfHealSummary.sanitize(incoming); } catch(IllegalArgumentException invalid){throw new IOException("Invalid visual check event");}
+            var turn=s.turns.getLast();turn.visualSelfHeal=(turn.visualSelfHeal==null?VisualSelfHealSummary.empty():turn.visualSelfHeal).add(check);
+            event=json.convertValue(check,new TypeReference<Map<String,Object>>(){});event.put("type","visual_check");
+            if(traceStore!=null)try{traceStore.recordSpan(UserContext.current().id(),turn.id,"visual_check","visual_check",check.passed()?"SUCCEEDED":"FAILED",0,
+                Map.of("engine",check.engine(),"phase",check.phase(),"passed",check.passed(),"viewports",check.viewports().stream().map(VisualSelfHealSummary.Viewport::width).toList(),
+                    "overflowCount",check.overflowCount(),"consoleErrorCount",check.consoleErrorCount(),"brokenImageCount",check.brokenImageCount()));}catch(RuntimeException ignored){/* Optional trace must not interrupt a repair. */}
+        }
+        event.put("seq",s.events.size()+1);event.put("turnId",s.turns.getLast().id);event.put("createdAt",now());
         if("approval_required".equals(type)) {if(!(event.get("approvalId") instanceof String aid)||aid.length()>200)throw new IOException("Invalid approval");s.status="WAITING_APPROVAL";s.turns.getLast().status=s.status;}
         if("approval_resolved".equals(type)) {
             Object approvalId=event.get("approvalId");String turnId=s.turns.getLast().id;

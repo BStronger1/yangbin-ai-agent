@@ -10,15 +10,20 @@ import java.util.*;
 @ConfigurationProperties(prefix = "app.router")
 public class RouterProperties {
     public static final List<String> BUDGET_MODES = List.of("economy", "balanced", "quality");
-    private boolean enabled, shadowOnly;
+    private boolean enabled, shadowOnly, multimodalEnabled;
     private String baseUrl = "http://127.0.0.1:18129", defaultBudgetMode = "balanced", canaryUsers = "";
     private Set<String> canaryUserIds = Set.of();
     private int timeoutMs = 250, circuitFailureThreshold = 3;
     private long circuitCooldownMs = 30000;
     private Map<String,Tier> tiers = new LinkedHashMap<>();
-    public RouterProperties() { for (String tier : List.of("local", "flash", "pro")) tiers.put(tier, new Tier()); }
+    public RouterProperties() {
+        for (String tier : List.of("local", "flash", "pro", "mm_ocr_text", "mm_local_vlm", "mm_cloud_vlm"))
+            tiers.put(tier, new Tier());
+    }
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean value) { enabled = value; }
+    public boolean isMultimodalEnabled() { return multimodalEnabled; }
+    public void setMultimodalEnabled(boolean value) { multimodalEnabled = value; }
     public boolean isShadowOnly() { return shadowOnly; }
     public void setShadowOnly(boolean value) { shadowOnly = value; }
     public String getCanaryUsers() { return canaryUsers; }

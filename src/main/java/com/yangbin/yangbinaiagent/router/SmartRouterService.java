@@ -35,6 +35,7 @@ public class SmartRouterService {
     private long totalDecisions, appliedCount, fallbackCount, shadowObservedCount, canaryAppliedCount;
     private double totalLatency;
     private final Map<String,Long> tierCounts = new TreeMap<>(), intentCounts = new TreeMap<>(), fallbackReasons = new TreeMap<>();
+    private final Map<String,Long> multimodalTierCounts = new TreeMap<>();
     @Autowired
     public SmartRouterService(RouterProperties properties, SmartRouterClient client, PrivateChatModels privateModels) {
         this(properties, client, privateModels, Clock.systemUTC());
@@ -46,6 +47,7 @@ public class SmartRouterService {
         public RouteOutcome(ChatModel model, RouterDecision decision) { this(model, decision, null); }
     }
     public boolean isEnabled() { return properties.isEnabled(); }
+    public boolean isMultimodalEnabled() { return isEnabled() && properties.isMultimodalEnabled(); }
     public boolean isShadowOnly() { return properties.isShadowOnly(); }
     public boolean isShadowOnlyForCurrentUser() { return properties.effectiveShadowOnly(currentUserId()); }
     public boolean isCanaryActiveForCurrentUser() { return isEnabled() && properties.isShadowOnly() && properties.isCanaryUser(currentUserId()); }
@@ -57,6 +59,28 @@ public class SmartRouterService {
     }
     public RouteOutcome route(String promptText, String mode, String requestedBudgetMode, ChatModel defaultModel) {
         if (!isEnabled()) return new RouteOutcome(defaultModel, null);
+        return routeInternal(promptText, requestedBudgetMode, null, defaultModel, false);
+    }
+    public RouteOutcome routeMultimodal(String promptText, String mode, String requestedBudgetMode,
+            SmartRouterClient.MultimodalHint hint, ChatModel defaultModel) {
+        if (!isMultimodalEnabled()) return new RouteOutcome(defaultModel, null);
+        return routeInternal(promptText, requestedBudgetMode, hint, defaultModel, true);
+    }
+    /** The caller validates the original owner-scoped turn; this floor never bypasses routing guards. */
+    public RouteOutcome routeMultimodalForRetry(String promptText, String mode, String requestedBudgetMode,
+            SmartRouterClient.MultimodalHint hint, ChatModel defaultModel, String minimumTier) {
+        if (!Set.of("mm_local_vlm", "mm_cloud_vlm").contains(Objects.toString(minimumTier, "")))
+            throw new IllegalArgumentException("Invalid multimodal retry tier");
+        if (!isMultimodalEnabled()) return new RouteOutcome(defaultModel, null);
+        return routeInternal(promptText, requestedBudgetMode, hint, defaultModel, true, minimumTier);
+    }
+    private RouteOutcome routeInternal(String promptText, String requestedBudgetMode,
+            SmartRouterClient.MultimodalHint hint, ChatModel defaultModel, boolean multimodal) {
+        return routeInternal(promptText, requestedBudgetMode, hint, defaultModel, multimodal, null);
+    }
+    private RouteOutcome routeInternal(String promptText, String requestedBudgetMode,
+            SmartRouterClient.MultimodalHint hint, ChatModel defaultModel, boolean multimodal, String minimumTier) {
+        String modality = multimodal ? "multimodal" : "text";
         long started = System.nanoTime();
         String userId = currentUserId();
         boolean effectiveShadow = properties.effectiveShadowOnly(userId);
@@ -64,23 +88,34 @@ public class SmartRouterService {
         String budget = requestedBudgetMode == null || requestedBudgetMode.isBlank()
                 ? defaultBudgetMode() : RouterProperties.normalizeBudgetMode(requestedBudgetMode);
         long admission = admit();
-        if (admission < 0) return finish(defaultModel, failed("circuit_open", budget, 0, effectiveShadow), null, canaryTurn);
+        if (admission < 0) return finish(defaultModel, failed("circuit_open", budget, 0, effectiveShadow, modality), null, canaryTurn);
         SmartRouterClient.Response response;
         try {
-            response = client.route(promptText, budget);
+            response = multimodal ? client.routeMultimodal(promptText, budget, hint) : client.route(promptText, budget);
             success(admission);
         } catch (SmartRouterClient.Failure ex) {
-            failure(admission); return finish(defaultModel, failed(safeFailure(ex.reason()), budget, elapsed(started), effectiveShadow), null, canaryTurn);
+            failure(admission); return finish(defaultModel, failed(safeFailure(ex.reason()), budget, elapsed(started), effectiveShadow, modality), null, canaryTurn);
         } catch (Exception ex) {
-            failure(admission); return finish(defaultModel, failed("network_error", budget, elapsed(started), effectiveShadow), null, canaryTurn);
+            failure(admission); return finish(defaultModel, failed("network_error", budget, elapsed(started), effectiveShadow, modality), null, canaryTurn);
         }
         try {
-            if ("abstain".equals(response.chosenModel()))
-                return finish(defaultModel, decision(response, false, "router_abstain", effectiveShadow), null, canaryTurn);
-            if (effectiveShadow) return finish(defaultModel, decision(response, false, response.fallbackReason(), true), null, false);
+            if ("abstain".equals(response.chosenModel()) || multimodal && ("abstain".equals(response.rawModel())
+                    || "out_of_scope_or_unsafe".equals(response.intent())))
+                return finish(defaultModel, decision(response, false, "router_abstain", effectiveShadow, modality), null, canaryTurn);
+            if (effectiveShadow) return finish(defaultModel, decision(response, false, response.fallbackReason(), true, modality), null, false);
+            if (minimumTier != null) {
+                int minimumIndex = "mm_local_vlm".equals(minimumTier) ? 1 : 2;
+                int chosenIndex = Math.max(minimumIndex, SmartRouterClient.MULTIMODAL_MODELS.indexOf(response.chosenModel()));
+                String chosen = SmartRouterClient.MULTIMODAL_MODELS.get(chosenIndex);
+                response = new SmartRouterClient.Response(response.intent(), response.rawModel(), chosen,
+                        SmartRouterClient.tierFor(chosen), response.routeConfidence(), response.jointConfidence(),
+                        response.routerLatencyMs(), response.budgetMode(), 0,
+                        chosenIndex > SmartRouterClient.MULTIMODAL_MODELS.indexOf(response.rawModel()),
+                        response.candidateProbs(), response.fallbackReason());
+            }
             RouterProperties.Tier target = properties.getTiers().get(response.tier());
             if (target == null || !target.configured())
-                return finish(defaultModel, decision(response, false, "tier_unconfigured", false), null, canaryTurn);
+                return finish(defaultModel, decision(response, false, "tier_unconfigured", false, modality), null, canaryTurn);
             String provider = target.getModel().toLowerCase(Locale.ROOT).startsWith("deepseek") ? "deepseek" : "openai-compatible";
             var configured = new ModelProfileService.Snapshot("router-" + response.tier(), "Smart router / " + response.tier(),
                     provider, target.getBaseUrl(), target.getModel(), "openai-completions");
@@ -91,9 +126,9 @@ public class SmartRouterService {
             if (selected == null) throw new IllegalStateException();
             var display = new ModelProfileService.Snapshot(configured.profileId(), configured.name(), configured.provider(),
                     "", configured.model(), configured.api(), configured.reasoningEffort());
-            return finish(selected, decision(response, true, response.fallbackReason(), false), display, canaryTurn);
+            return finish(selected, decision(response, true, response.fallbackReason(), false, modality), display, canaryTurn);
         } catch (Exception ex) {
-            return finish(defaultModel, decision(response, false, "tier_unconfigured", false), null, canaryTurn);
+            return finish(defaultModel, decision(response, false, "tier_unconfigured", false, modality), null, canaryTurn);
         }
     }
     private long admit() {
@@ -121,15 +156,15 @@ public class SmartRouterService {
             probeInFlight = false;
         }
     }
-    private RouterDecision failed(String reason, String budget, double latency, boolean effectiveShadow) {
+    private RouterDecision failed(String reason, String budget, double latency, boolean effectiveShadow, String modality) {
         return new RouterDecision(true, false, effectiveShadow, null, null, null, null,
-                0, 0, 0, latency, budget, 0, reason, false, Map.of());
+                0, 0, 0, latency, budget, 0, reason, false, Map.of(), modality);
     }
-    private RouterDecision decision(SmartRouterClient.Response response, boolean applied, String reason, boolean effectiveShadow) {
+    private RouterDecision decision(SmartRouterClient.Response response, boolean applied, String reason, boolean effectiveShadow, String modality) {
         return new RouterDecision(true, applied, effectiveShadow, response.intent(), response.rawModel(), response.chosenModel(),
                 response.tier(), response.routeConfidence(), response.routeConfidence(), response.jointConfidence(),
                 response.routerLatencyMs(), response.budgetMode(), response.estimatedSavingPct(), reason,
-                response.promoted(), response.candidateProbs());
+                response.promoted(), response.candidateProbs(), modality);
     }
     private static String safeFailure(String reason) {
         if (Set.of("timeout", "network_error", "invalid_response", "invalid_schema").contains(Objects.toString(reason, ""))) return reason;
@@ -140,6 +175,7 @@ public class SmartRouterService {
             try {
                 Map<String,Object> meta = new LinkedHashMap<>();
                 meta.put("tier", decision.tier()); meta.put("intent", decision.intent());
+                meta.put("modality", decision.routingModality());
                 meta.put("latencyMs", decision.routerLatencyMs()); meta.put("shadowOnly", decision.shadowOnly());
                 meta.put("applied", decision.applied()); meta.put("fallback", decision.fallbackReason() != null);
                 traceStore.recordSpan(currentUserId(), org.slf4j.MDC.get("requestId"), "router", "routing", "SUCCEEDED",
@@ -162,10 +198,12 @@ public class SmartRouterService {
                 fallbackCount++; fallbackReasons.merge(decision.fallbackReason(), 1L, Long::sum);
             }
             if (decision.tier() != null) tierCounts.merge(decision.tier(), 1L, Long::sum);
+            if ("multimodal".equals(decision.routingModality()) && decision.tier() != null)
+                multimodalTierCounts.merge(decision.tier(), 1L, Long::sum);
             if (decision.intent() != null) intentCounts.merge(decision.intent(), 1L, Long::sum);
         }
-        log.info("event=router_decision intent={} chosen_model={} tier={} confidence={} router_latency_ms={} budget_mode={} applied={} shadow_only={} canary={} fallback_reason={}",
-                decision.intent(), decision.chosenModel(), decision.tier(), decision.confidence(), decision.routerLatencyMs(),
+        log.info("event=router_decision modality={} intent={} chosen_model={} tier={} confidence={} router_latency_ms={} budget_mode={} applied={} shadow_only={} canary={} fallback_reason={}",
+                decision.routingModality(), decision.intent(), decision.chosenModel(), decision.tier(), decision.confidence(), decision.routerLatencyMs(),
                 decision.budgetMode(), decision.applied(), decision.shadowOnly(), canaryTurn, decision.fallbackReason());
         return new RouteOutcome(model, decision, snapshot);
     }
@@ -176,6 +214,7 @@ public class SmartRouterService {
         synchronized (state) {
             Map<String,Object> result = new LinkedHashMap<>();
             result.put("enabled", isEnabled());
+            result.put("multimodalEnabled", isMultimodalEnabled());
             result.put("shadowOnly", effectiveShadow);
             result.put("globalShadowOnly", isShadowOnly());
             result.put("canaryActive", canaryActive);
@@ -187,6 +226,7 @@ public class SmartRouterService {
             result.put("fallbackCount", fallbackCount);
             result.put("avgLatencyMs", totalDecisions == 0 ? 0.0 : totalLatency / totalDecisions);
             result.put("tierCounts", Map.copyOf(tierCounts)); result.put("intentCounts", Map.copyOf(intentCounts));
+            result.put("multimodalTierCounts", Map.copyOf(multimodalTierCounts));
             result.put("fallbackReasons", Map.copyOf(fallbackReasons));
             if (feedbackStore != null && currentUserId() != null) result.putAll(feedbackStore.summary(currentUserId()));
             return Collections.unmodifiableMap(result);

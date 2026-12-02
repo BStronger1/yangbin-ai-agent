@@ -23,17 +23,22 @@ public class TaskTraceStore {
                               Long outputTokens, Long ttftMs, Double tpotMs, Double routerLatencyMs, String routerTier,
                               String failureCategory, List<TraceSpan> spans) {}
     private record TimedSpan(long startedAt, TraceSpan span) {}
-    private static final Set<String> KINDS = Set.of("router", "rag", "memory", "llm", "tool", "verify");
+    private static final Set<String> KINDS = Set.of("router", "rag", "memory", "llm", "tool", "verify", "vision", "visual_check");
     private static final Set<String> STATUSES = Set.of("RUNNING", "SUCCEEDED", "FAILED", "CANCELLED", "UNKNOWN");
-    private static final Set<String> TIERS = Set.of("local", "flash", "pro", "unknown");
+    private static final Set<String> TIERS = Set.of("local", "flash", "pro", "unknown", "abstain",
+            "mm_ocr_text", "mm_local_vlm", "mm_cloud_vlm");
     private static final Set<String> MODES = Set.of("DENSE_ONLY", "BM25_ONLY", "HYBRID_RRF", "HYBRID_RRF_RERANK");
+    private static final Set<String> VISION_MODES = Set.of("native_vision", "ocr_fallback", "preview_only");
     private static final Set<String> MODELS = Set.of("custom", "fixture", "gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini",
             "gpt-4.1-nano", "gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-5.1", "gpt-5.2", "gpt-5.4", "gpt-5.5",
             "gpt-6-astra", "gpt-6.1-sol", "o1", "o3", "o3-mini", "o4-mini", "deepseek-chat", "deepseek-reasoner",
             "deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash", "deepseek-v4.1-flash-1017", "deepseek-v4-pro-0813",
-            "Qwen/Qwen3-4B", "claude-sonnet-4-6", "claude-opus-4-6", "claude-opus-4-5", "gemini-2.5-flash", "gemini-2.5-pro");
+            "Qwen/Qwen3-4B", "Qwen/Qwen2.5-VL-7B-Instruct", "ocr+deepseek-v4.1-flash-1017",
+            "claude-sonnet-4-6", "claude-opus-4-6", "claude-opus-4-5", "gemini-2.5-flash", "gemini-2.5-pro");
     private static final Set<String> COUNTERS = Set.of("durationMs", "latencyMs", "hitCount", "inputTokens", "outputTokens",
-            "ttftMs", "tpotMs", "count", "attempts", "toolCount", "passedCount", "failedCount");
+            "ttftMs", "tpotMs", "count", "attempts", "toolCount", "passedCount", "failedCount",
+            "imageCount", "resizedCount", "estimatedVisionTokens", "totalBytes", "maxWidth", "maxHeight", "preprocessMs",
+            "overflowCount", "consoleErrorCount", "brokenImageCount");
     private static final long MAX_DURATION = 86_400_000L, MAX_FILE_BYTES = 16 * 1024 * 1024;
     private final ObjectMapper json;
     private final Path root;
@@ -107,6 +112,25 @@ public class TaskTraceStore {
         write(owner, records);
         if (key != null) pending.remove(key);
         return trace;
+    }
+
+    /** Finish a Coding tool trace without inventing a model call, token count or provider measurement. */
+    public synchronized TraceRecord completeTaskTrace(String owner, String requestId, String taskStatus) {
+        requireOwner(owner);
+        if (!validId(requestId)) throw new IllegalArgumentException("Invalid trace request ID");
+        String key = owner + ":" + requestId;
+        var timed = new ArrayList<>(pending.getOrDefault(key, List.of()));
+        long start = timed.stream().mapToLong(TimedSpan::startedAt).min().orElse(clock.millis());
+        long end = timed.stream().mapToLong(s -> s.startedAt() + s.span().durationMs()).max().orElse(start);
+        timed.sort(Comparator.comparingLong(TimedSpan::startedAt));
+        var spans = timed.stream().map(s -> new TraceSpan(s.span().spanId(), s.span().kind(), s.span().name(),
+                s.span().status(), s.startedAt() - start, s.span().durationMs(), s.span().meta())).toList();
+        var record = new TraceRecord(requestId, requestId, owner, "coding", status(taskStatus), start, end - start,
+                "custom", "custom", null, null, null, null, null, "unknown", failure(taskStatus, null), spans);
+        var records = read(owner); records.removeIf(r -> r.traceId().equals(requestId)); records.add(record);
+        records.sort(Comparator.comparingLong(TraceRecord::startedAt));
+        if (records.size() > 200) records = new ArrayList<>(records.subList(records.size() - 200, records.size()));
+        write(owner, records); pending.remove(key); return record;
     }
 
     public synchronized List<TraceRecord> listTraces(String owner, String statusFilter, int limit) {
@@ -208,17 +232,29 @@ public class TaskTraceStore {
                 else safe.put(key, n.longValue());
             }
         }
-        for (String key : List.of("shadowOnly", "applied", "fallback")) if (source.get(key) instanceof Boolean b) safe.put(key, b);
+        for (String key : List.of("shadowOnly", "applied", "fallback", "passed")) if (source.get(key) instanceof Boolean b) safe.put(key, b);
+        if (source.get("engine") instanceof String engine && Set.of("static_dom_audit", "browser_dom_audit").contains(engine)) safe.put("engine", engine);
+        if (source.get("phase") instanceof String phase && Set.of("before", "after").contains(phase)) safe.put("phase", phase);
+        if (source.get("viewports") instanceof List<?> widths && widths.size() <= 8) {
+            var values = widths.stream().filter(v -> v instanceof Number n && n.doubleValue() == n.intValue() && n.intValue() >= 240 && n.intValue() <= 4096)
+                    .map(v -> ((Number) v).intValue()).distinct().sorted().toList();
+            if (!values.isEmpty()) safe.put("viewports", values);
+        }
         if (source.containsKey("tier")) safe.put("tier", enumValue(source.get("tier"), TIERS, "unknown"));
-        if (source.containsKey("intent")) safe.put("intent", enumValue(source.get("intent"), SmartRouterClient.INTENTS, "unknown"));
+        if (source.containsKey("intent")) {
+            String intent = Objects.toString(source.get("intent"), "");
+            safe.put("intent", SmartRouterClient.INTENTS.contains(intent) || SmartRouterClient.MULTIMODAL_INTENTS.contains(intent) ? intent : "unknown");
+        }
+        if (source.containsKey("modality")) safe.put("modality", enumValue(source.get("modality"), Set.of("text", "multimodal"), "unknown"));
         if (source.containsKey("retrievalMode")) safe.put("retrievalMode", enumValue(source.get("retrievalMode"), MODES, "UNKNOWN"));
+        if (source.get("mode") instanceof String mode && VISION_MODES.contains(mode)) safe.put("mode", mode);
         return Collections.unmodifiableMap(safe);
     }
     private static void requireOwner(String owner) { if (!UserContext.validId(owner)) throw new IllegalArgumentException("Invalid trace owner"); }
     private static boolean validId(String value) { return value != null && value.matches("(?i)([a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})"); }
     private static String enumValue(Object value, Set<String> allowed, String fallback) { return value instanceof String s && allowed.contains(s) ? s : fallback; }
     private static String status(String value) { return enumValue(value, STATUSES, "UNKNOWN"); }
-    private static String safeTask(String value) { return Set.of("model_call", "chat", "coding", "rag", "agent", "work", "analysis").contains(Objects.toString(value, "")) || SmartRouterClient.INTENTS.contains(Objects.toString(value, "")) ? value : "model_call"; }
+    private static String safeTask(String value) { return Set.of("model_call", "chat", "coding", "rag", "agent", "work", "analysis").contains(Objects.toString(value, "")) || SmartRouterClient.INTENTS.contains(Objects.toString(value, "")) || SmartRouterClient.MULTIMODAL_INTENTS.contains(Objects.toString(value, "")) ? value : "model_call"; }
     private static String safeName(String kind, String name) {
         return Set.of("routing", "retrieval", "generation", "recall", "store", "tool_call", "verification", "citation_check").contains(Objects.toString(name, "")) ? name : kind;
     }

@@ -10,6 +10,28 @@ import java.util.*;
 public final class ModelReasoning {
     private ModelReasoning(){}
     private static final List<String> ORDER=List.of("none","minimal","low","medium","high","xhigh","max","ultra");
+    public static boolean visionSupported(String provider,String model){return visionSupported(provider,model,null);}
+    /** Explicit input capabilities, including a negative declaration, override model-name fallbacks. */
+    public static boolean visionSupported(String provider,String model,JsonNode metadata){
+        if(metadata!=null){
+            JsonNode vision=metadata.path("capabilities").path("vision");
+            if(vision.isBoolean())return vision.booleanValue();
+            if(vision.path("supported").isBoolean())return vision.path("supported").booleanValue();
+            JsonNode modalities=metadata.path("input_modalities");
+            if(!modalities.isArray())modalities=metadata.path("modalities").path("input");
+            if(!modalities.isArray())modalities=metadata.path("modalities");
+            if(!modalities.isArray())modalities=metadata.path("architecture").path("input_modalities");
+            if(modalities.isArray()){
+                for(JsonNode modality:modalities)if(modality.isTextual()&&"image".equalsIgnoreCase(modality.asText()))return true;
+                return false;
+            }
+        }
+        String id=Objects.toString(model,"").strip().toLowerCase(Locale.ROOT);
+        // Registries and compatible gateways commonly expose namespace/model identifiers.
+        int namespace=id.lastIndexOf('/');if(namespace>=0)id=id.substring(namespace+1);
+        return id.matches("(?:gpt-4o|gpt-4\\.1|gpt-[56]|o[34]|claude-3-[57]|claude-(?:sonnet|opus|haiku)-4|kimi-vl|kimi-k2\\.[56]|kimi-k3|glm-4v|llava|internvl|minicpm-v).*")
+            || id.startsWith("gemini-") || id.matches("qwen[^/]*-vl.*");
+    }
     public static List<String> supported(String provider,String model,JsonNode metadata){
         String id=Objects.toString(model,"").toLowerCase(Locale.ROOT);
         if("deepseek".equals(provider) || "openai-compatible".equals(provider) && id.matches("deepseek-(?:flash|v4(?:\\.1)?-(?:flash|pro)(?:-[a-z0-9.-]+)?)")){

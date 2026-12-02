@@ -30,7 +30,7 @@ async function run(f, overrides = {}, prompt = 'Please create provider.txt with 
   lines.on('line', line => {
     const e=JSON.parse(line); events.push(e);
     const send=command=>child.stdin.write(JSON.stringify(command)+'\n');
-    if(e.type==='ready')send({type:'start',id:'turn',workspace:f.workspace,sessionDir:path.join(f.root,'session'),prompt,approvalMode:'allow',allowShell:false,execution:f.execution});
+    if(e.type==='ready')send({type:'start',id:'turn',workspace:f.workspace,sessionDir:path.join(f.root,'session'),prompt,approvalMode:'allow',allowShell:false,execution:f.execution,...f.input});
     if(e.event?.type==='model_request')send({type:'model_permission',requestId:e.event.requestId,approved:f.allowModel!==false});
     if(e.event?.type==='work_permission_required')send({type:'work_permission',requestId:e.event.requestId,approved:f.workDecision===true});
     if(e.type==='response'&&e.id==='turn')child.stdin.end();
@@ -266,4 +266,35 @@ test('DeepSeek production ceiling permits 256K on the wire with 1M context', {ti
   const budget=result.events.find(x=>x.event?.type==='context'&&x.event.maxOutputTokens)?.event;
   assert.equal(budget.contextWindow,1000000);
   assert.equal(budget.maxOutputTokens,256000);
+});
+
+
+test('screenshot payloads use native OpenAI and Anthropic blocks; text models receive OCR only', {timeout:60000}, async t=>{
+  const data='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
+  for(const api of ['openai-completions','anthropic-messages']) {
+    const f=await fixture(t,(_req,res)=>api==='anthropic-messages'?anthropic(res,false):openai(res,{role:'assistant',content:'screenshot received'}));
+    f.input={images:[{id:'screenshot-1',name:'error.png',mime:'image/png',width:1,height:1}],imagePayloads:[{id:'screenshot-1',mime:'image/png',data}],visionSupported:true};
+    const result=await run(f,{CODING_MODEL_API:api},'Inspect the screenshot.'); assert.equal(result.ok,true,result.stdout);
+    const content=f.requests[0].body.messages.findLast(message=>message.role==='user').content;
+    const image=content.find(block=>block.type===(api==='anthropic-messages'?'image':'image_url'));
+    assert.ok(image); assert.equal(api==='anthropic-messages'?image.source.data:image.image_url.url,'image_url'===image.type?'data:image/png;base64,'+data:data);
+    f.input.visionSupported=false; f.input.imageContext='OCR fallback: TypeError at line 8';
+    const textOnly=await run(f,{CODING_MODEL_API:api},'Use OCR text only.'); assert.equal(textOnly.ok,true,textOnly.stdout);
+    const wire=JSON.stringify(f.requests.at(-1).body.messages);
+    assert.ok(wire.includes('OCR fallback: TypeError at line 8')); assert.ok(!wire.includes(data)); assert.ok(!wire.includes('image_url'));
+  }
+});
+
+test('SDK executes a complete before/fix/after visual-check loop against a local mock provider', {timeout:60000},async t=>{
+  const fixed='<meta name="viewport" content="width=device-width,initial-scale=1"><div style="width:900px;max-width:100%">fixed</div><script>const value = 1;</script>';
+  const operations=[['ui_visual_check',{target:'index.html',phase:'before'}],['write',{path:'index.html',content:fixed}],['ui_visual_check',{target:'index.html',phase:'after'}]];
+  const f=await fixture(t,(_req,res,n)=>n<=operations.length?openai(res,{role:'assistant',tool_calls:[{index:0,id:'visual-'+n,type:'function',function:{name:operations[n-1][0],arguments:JSON.stringify(operations[n-1][1])}}]},'tool_calls'):openai(res,{role:'assistant',content:'Visual audit passed with static limitations.'}));
+  await fs.writeFile(path.join(f.workspace,'index.html'),'<meta name="viewport"><div style="width:900px">broken</div><script>const = ;</script>');
+  const result=await run(f,{CODING_UI_VISUAL_BROWSER:'off'},'Fix the local HTML mobile layout and inline script.');
+  assert.equal(result.ok,true,result.stdout);
+  const events=result.events.map(row=>row.event).filter(row=>row?.type==='visual_check');
+  assert.deepEqual(events.map(row=>[row.phase,row.passed,row.overflowCount,row.consoleErrorCount]),[['before',false,1,2],['after',true,0,0]]);
+  assert.ok(events.every(row=>row.engine==='static_dom_audit'));
+  assert.ok(f.requests[0].body.tools.some(tool=>tool.function.name==='ui_visual_check'));
+  assert.equal(await fs.readFile(path.join(f.workspace,'index.html'),'utf8'),fixed);
 });

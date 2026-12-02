@@ -11,6 +11,12 @@ public class CodingController {
     private final CodingService service;
     public CodingController(CodingService service){this.service=service;}
     public record Approval(boolean approved) {}
+    @PostMapping(value="/images",consumes="multipart/form-data") public Object uploadImage(@RequestParam("file") org.springframework.web.multipart.MultipartFile file)throws Exception{return service.uploadImage(file);}
+    @GetMapping("/images/{id}/content") public ResponseEntity<byte[]> imageContent(@PathVariable String id)throws Exception{
+        var image=service.imageContent(id);return ResponseEntity.ok().header("X-Content-Type-Options","nosniff").header("Cache-Control","no-store")
+            .contentType(org.springframework.http.MediaType.parseMediaType(image.ref().mime())).body(image.bytes());
+    }
+    @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class) public ResponseEntity<?> imageError(org.springframework.web.server.ResponseStatusException e){return ResponseEntity.status(e.getStatusCode()).body(Map.of("message",Objects.toString(e.getReason(),"截图不可用")));}
     @GetMapping("/capabilities") public Map<String,Object> capabilities(@RequestParam(required=false) String modelProfileId)throws Exception{return service.capabilities(modelProfileId);}
     @GetMapping("/projects") public Object projects()throws Exception{return service.projects();}
     @GetMapping("/projects/{id}/recovery") public Object recovery(@PathVariable String id)throws Exception{return service.recovery(id);}

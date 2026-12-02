@@ -28,7 +28,7 @@ const redact = text => String(text).replaceAll(process.env.CODING_MODEL_API_KEY 
 const emit = event => send({ type: 'event', event });
 input.on('line', line => {
   let command;
-  try { if (line.length > 256000) throw new Error('Command too large'); command = JSON.parse(line); }
+  try { if (line.length > 3 * 700000 + 256000) throw new Error('Command too large'); command = JSON.parse(line); if (command.type !== 'start' && line.length > 256000) throw new Error('Command too large'); }
   catch { send({ type: 'response', ok: false, error: 'Invalid JSON command' }); return; }
   if (command.type === 'local_fs_result') {
     for(const t of allTools)t.localResult?.(command);

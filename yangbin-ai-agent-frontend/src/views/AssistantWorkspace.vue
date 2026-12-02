@@ -13,6 +13,9 @@ import SmartRouterBadge from '../components/SmartRouterBadge.vue'
 import RouterBudgetPicker from '../components/RouterBudgetPicker.vue'
 import WorkEvidencePanel from '../components/WorkEvidencePanel.vue'
 import PartnerModelPicker from '../components/PartnerModelPicker.vue'
+import VisionSummaryBadge from '../components/VisionSummaryBadge.vue'
+import VisionAttachmentHint from '../components/VisionAttachmentHint.vue'
+import { supportsVision, clipboardImages } from '../vision'
 import StudioIcon from '../components/StudioIcon.vue'
 import '../coding-workspace.css'
 import '../assistant-workspace.css'
@@ -28,6 +31,7 @@ const selected = ref(''), conversation = ref(null), sessions = ref([]), catalog 
 const recentCoding = ref([]), recentReports = ref([]), openedReport = ref(null)
 const draft = ref(''), attachments = ref([]), skill = ref('auto'), pending = ref(null), model = ref(''), modelReady = ref(false)
 const modelCatalog = ref(null), budgetMode = ref('balanced')
+const visionSupported = computed(() => supportsVision(modelCatalog.value, model.value))
 // Reuse model-picker responses and turn metadata: never probe new APIs on this page.
 const routerActive = computed(() => {
   if (model.value !== 'system') return false
@@ -52,6 +56,8 @@ function composeKeys(event) { if (event.key === 'Enter' && (event.ctrlKey || eve
 const scroll = ref(null), fileInput = ref(null), nextBefore = ref(null), older = ref(false)
 let epoch = 0, alive = true, restoring = false, source = null, poll = null, controller = null, stateContext = null
 const running = computed(() => ['RUNNING', 'CANCELLING'].includes(conversation.value?.turns?.at(-1)?.status))
+const actualMultimodalRetry = turn => turn?.routerDecision?.enabled === true && turn.routerDecision.applied === true && !turn.routerDecision.shadowOnly && ['mm_ocr_text', 'mm_local_vlm'].includes(turn.routerDecision.tier) && turn.routerDecision.intent !== 'out_of_scope_or_unsafe'
+const routerRetryBlockReason = computed(() => draft.value || attachments.value.length ? '请先处理未发送的草稿或附件，再换强模型重答。' : busy.value || running.value || loading.value || uploading.value || pending.value ? '请等待当前任务完成，或确认待提交请求后再重答。' : '')
 const taskResources = computed(() => (conversation.value?.turns || []).flatMap(t => t.artifacts || []))
 const latestAnswer = computed(() => [...(conversation.value?.turns || [])].reverse().find(t => t.answer)?.answer || '')
 const textSkills = computed(() => catalog.value.skills.filter(s => s.kind === 'TEXT'))
@@ -89,7 +95,7 @@ function apply(data, replace = false) {
   if (previous && data.revision < previous.revision) return
   if (replace || !previous) { conversation.value = data; nextBefore.value = data.nextBefore ?? null }
   else conversation.value = { ...data, total: Math.max(previous.total || 0, data.total || 0), turns: mergeWorkspaceTurns(previous.turns, data.turns) }
-  if (pending.value && data.turns.some(t => t.id === pending.value.requestId)) { pending.value = null; writeWorkspace(space.value, 'pending:' + data.id, null); draft.value = ''; attachments.value = []; confirmed.value = false }
+  if (pending.value && data.turns.some(t => t.id === pending.value.requestId)) { const preserveDraft = pending.value.kind === 'router-retry'; pending.value = null; writeWorkspace(space.value, 'pending:' + data.id, null); if (!preserveDraft) { draft.value = ''; attachments.value = []; confirmed.value = false } }
   const brief = data.turns.at(-1)?.brief
   if (brief && !goal.value) { goal.value = brief.goal || ''; deliverable.value = brief.deliverable || ''; constraints.value = brief.constraints || '' }
   if (follow) bottom()
@@ -131,7 +137,7 @@ async function load() {
   stateContext = { space: space.value, owner: nextOwner }
   selected.value = typeof route.query.conversation === 'string' ? route.query.conversation : ''
   recentCoding.value=[]; recentReports.value=[]; openedReport.value=null
-  conversation.value = null; sessions.value = []; pending.value = null; if (changedSpace) { model.value = ''; modelReady.value = false } loading.value = true; busy.value = false; error.value = ''; connection.value = ''; historyOpen.value = false; preview.value = null; handoff.value = false; nextBefore.value = null
+  conversation.value = null; sessions.value = []; pending.value = null; if (changedSpace) { model.value = ''; modelReady.value = false } loading.value = true; busy.value = false; uploading.value = false; error.value = ''; connection.value = ''; historyOpen.value = false; preview.value = null; handoff.value = false; nextBefore.value = null
   restoring = false; restore()
   writeWorkspace(space.value, 'last', selected.value ? { conversation: selected.value } : null)
   writeWorkspace('assistant-' + mode.value, 'last', selected.value ? { conversation: selected.value, partner: partner.value } : { partner: partner.value })
@@ -149,6 +155,7 @@ async function load() {
   finally { if (ticket === epoch) { loading.value = false; bottom() } }
 }
 async function send(retry = false) {
+  if (retry && pending.value?.kind === 'router-retry') return submitRouterRetry(pending.value)
   if (busy.value || running.value || loading.value || uploading.value || !modelReady.value || (!retry && (!draft.value.trim() || pending.value))) return
   if (!retry && mode.value === 'work' && (!goal.value.trim() || !deliverable.value.trim() || !confirmed.value)) { error.value = '请填写工作目标和交付成果，并确认本轮执行范围。'; showBrief.value = true; return }
   const ticket = epoch, submissionBase = base.value, submissionOwner = auth.user?.id || auth.user?.username; let input = retry ? pending.value : null
@@ -177,17 +184,44 @@ async function send(retry = false) {
     else { error.value = '提交结果尚未确认。先刷新记录；重试会沿用原请求编号。'; poll = setTimeout(refresh, 1500) }
   } finally { if (ticket === epoch) busy.value = false }
 }
+async function escalateTurn(turn) {
+  // Text and shadow decisions keep the existing feedback-only behavior.
+  if (!actualMultimodalRetry(turn) || turn.status !== 'SUCCEEDED' || !selected.value || routerRetryBlockReason.value) return
+  await submitRouterRetry({ kind: 'router-retry', conversationId: selected.value, requestId: uuid(), expectedRevision: conversation.value.revision, turnId: turn.id, mode: mode.value })
+}
+async function submitRouterRetry(input) {
+  if (busy.value || running.value || loading.value || uploading.value || input.kind !== 'router-retry' || input.conversationId !== selected.value || input.mode !== mode.value) return
+  const ticket = epoch, submissionBase = base.value, submissionOwner = auth.user?.id || auth.user?.username
+  busy.value = true; error.value = ''; pending.value = input
+  writeWorkspace(space.value, 'pending:' + input.conversationId, input)
+  try {
+    if (submissionOwner !== (auth.user?.id || auth.user?.username)) return
+    const { data } = await api.post(submissionBase + '/conversations/' + encodeURIComponent(input.conversationId) + '/router-retry', { requestId: input.requestId, expectedRevision: input.expectedRevision, turnId: input.turnId }, { params: { mode: input.mode }, signal: controller.signal })
+    if (ticket !== epoch) return
+    apply(data, true); await history(ticket).catch(() => {}); if (ticket !== epoch) return
+    subscribe(ticket); if (running.value || pending.value) { clearTimeout(poll); poll = setTimeout(refresh, 2500) }
+  } catch (e) {
+    if (ticket !== epoch || e.code === 'ERR_CANCELED') return
+    if (e.response?.status >= 400 && e.response.status < 500) { pending.value = null; writeWorkspace(space.value, 'pending:' + input.conversationId, null); error.value = errorMessage(e) }
+    else { error.value = '重答提交结果尚未确认。先刷新记录；重试会沿用原请求编号。'; clearTimeout(poll); poll = setTimeout(refresh, 1500) }
+  } finally { if (ticket === epoch) busy.value = false }
+}
 async function stop() {
   if (!selected.value || busy.value) return
   busy.value = true; const ticket = epoch
   try { const { data } = await api.post(base.value + '/conversations/' + selected.value + '/stop', {}, { params: { mode: mode.value }, signal: controller.signal }); if (ticket === epoch) { apply(data); connection.value = '已请求停止，正在核对执行状态。'; refresh() } } catch (e) { if (ticket === epoch) error.value = errorMessage(e) } finally { if (ticket === epoch) busy.value = false }
 }
 async function upload(event) {
-  const chosen = [...event.target.files]; event.target.value = ''
+  const chosen = Array.from(event.target.files || []); event.target.value = ''
+  await uploadFiles(chosen)
+}
+function pasteImages(event) { const chosen = clipboardImages(event); if (chosen.length) void uploadFiles(chosen) }
+async function uploadFiles(chosen) {
+  if (!chosen.length || uploading.value || busy.value || running.value || loading.value || pending.value) return
   if (chosen.some(file => file.size > 1024 * 1024)) { error.value = '每个文件最多 1 MB。'; return }
   if (chosen.length + attachments.value.length > 3) { error.value = '每轮最多附加 3 个文件。'; return }
-  const ticket = epoch; uploading.value = true
-  try { for (const file of chosen) { if (file.size > 1024 * 1024) throw new Error('每个文件最多 1 MB。'); const form = new FormData(); form.append('file', file); const { data } = await api.post(resourceBase.value + '/files', form, { signal: controller.signal }); if (ticket !== epoch) return; attachments.value.push(data) } } catch (e) { if (ticket === epoch && e.code !== 'ERR_CANCELED') error.value = errorMessage(e) } finally { if (ticket === epoch) uploading.value = false }
+  const ticket = epoch; uploading.value = true; error.value = ''
+  try { for (const file of chosen) { const form = new FormData(); form.append('file', file); const { data } = await api.post(resourceBase.value + '/files', form, { signal: controller.signal }); if (ticket !== epoch) return; attachments.value.push(data) } } catch (e) { if (ticket === epoch && e.code !== 'ERR_CANCELED') error.value = errorMessage(e) } finally { if (ticket === epoch) uploading.value = false }
 }
 async function loadOlder() {
   if (older.value || nextBefore.value === null) return
@@ -219,7 +253,7 @@ onBeforeUnmount(() => { save(); topbarObserver?.disconnect(); alive = false; epo
       <section ref="scroll" class="coding-conversation" aria-label="助手任务内容">
         <div v-if="!selected" class="coding-welcome assistant-welcome"><div class="assistant-emblem" aria-hidden="true">✦</div><h1>{{mode==='chat'?'一个问题，一起想清楚':'把目标变成可审阅的成果'}}</h1><p class="coding-mode-description">{{mode==='chat'?'问答、学习、讨论与内容修改，先从直接回答开始。':'说明目标与交付要求，整理材料，查看过程，再继续修改成果。'}}</p><div class="assistant-starters"><button v-if="mode==='chat'" @click="draft='请用一个简单例子解释这个概念：'">解释一个概念</button><button v-if="mode==='chat'" @click="draft='帮我修改下面这段文字，保留原意：'">一起修改内容</button><button v-if="mode==='work'" @click="goal='整理现有材料并形成研究结论';deliverable='一份带证据与局限的研究报告';draft='请根据我提供的材料整理报告，先指出需要补充的信息。'">整理研究报告</button><button v-if="mode==='work'" @click="goal='梳理项目进展与下一步';deliverable='可审阅的项目周报文档';draft='请根据下面材料整理项目周报：'">交付项目周报</button></div><div class="assistant-resources"><RouterLink to="/skills?tab=partners">工作伙伴</RouterLink><RouterLink to="/knowledge">知识库</RouterLink><RouterLink to="/mcp">MCP 工具</RouterLink><RouterLink v-if="mode==='work'" to="/presentation">PPT 工作台</RouterLink></div></div>
         <div v-else class="coding-thread"><div class="thread-heading"><h1>{{conversation?.title || '正在核对任务'}}</h1><span class="status-chip" :class="{running}" role="status">{{pending?'待确认':status(conversation?.turns?.at(-1)?.status)}}</span></div><p v-if="loading" role="status" class="muted">正在读取历史状态…</p><button v-if="nextBefore!==null" class="quiet-button" :disabled="older" @click="loadOlder">加载更早记录</button>
-          <article v-for="turn in conversation?.turns || []" :key="turn.id" class="coding-turn" :data-turn="turn.id"><div class="coding-user-message">{{turn.text}}<div class="assistant-attached"><a v-for="file in turn.attachments || []" :key="file.id" :href="contentUrl(file)" :download="file.name">{{file.name}}</a></div></div><div class="coding-agent-label"><span class="agent-mini">✦</span> 通用助手 · {{mode==='work'?'Work':'Chat'}}<span class="turn-model">{{turn.modelSnapshot?.name || turn.modelProfileId}}</span><small>{{mode==='work' && turn.status==='SUCCEEDED'?'已生成 · 待审阅':status(turn.status)}}</small></div><template v-if="mode==='work'"><WorkEvidencePanel v-for="file in (turn.attachments || []).filter(item => /\.csv$/i.test(item.name))" :key="file.id" :resource="file" :partner="partner" :model="model || 'system'"/></template><details v-if="turn.brief" class="assistant-brief-record"><summary>本轮已确认的工作范围</summary><p>目标：{{turn.brief.goal}}</p><p>成果：{{turn.brief.deliverable}}</p><p v-if="turn.brief.constraints">约束：{{turn.brief.constraints}}</p></details><details v-if="turn.events?.length" class="coding-tool-event" :open="mode==='work' && turn.status==='RUNNING'"><summary>{{mode==='work'?'执行进度':'执行记录'}} · {{turn.events.length}}</summary><ol class="assistant-events"><li v-for="(event,index) in turn.events" :key="index">{{event.label}}</li></ol></details><SmartRouterBadge :decision="turn.routerDecision"/><ReplyMarkdown v-if="turn.answer" :text="turn.answer"/><p v-else-if="turn.status==='RUNNING'" class="coding-thinking"><span></span>正在处理任务…</p><p v-if="turn.error" class="coding-error">{{turn.error}}</p><div class="assistant-artifacts"><a v-for="resource in turn.artifacts || []" :key="resource.id" :href="contentUrl(resource)" :download="resource.name"><StudioIcon name="document" :size="20"/>{{resource.name}}<StudioIcon name="download" :size="16"/></a><button v-if="turn.answer" class="quiet-button" @click="downloadText(turn)">下载回复 Markdown</button></div></article><div v-if="pending" class="assistant-pending"><p>{{pending.text}}</p><p>提交结果待确认，请先刷新状态。</p><button class="quiet-button" :disabled="busy" @click="refresh">刷新状态</button><button class="quiet-button" :disabled="busy" @click="send(true)">重试同一条消息</button></div>
+          <article v-for="turn in conversation?.turns || []" :key="turn.id" class="coding-turn" :data-turn="turn.id"><div class="coding-user-message">{{turn.text}}<div class="assistant-attached"><a v-for="file in turn.attachments || []" :key="file.id" :href="contentUrl(file)" :download="file.name">{{file.name}}</a></div></div><div class="coding-agent-label"><span class="agent-mini">✦</span> 通用助手 · {{mode==='work'?'Work':'Chat'}}<span class="turn-model">{{turn.modelSnapshot?.name || turn.modelProfileId}}</span><small>{{mode==='work' && turn.status==='SUCCEEDED'?'已生成 · 待审阅':status(turn.status)}}</small></div><template v-if="mode==='work'"><WorkEvidencePanel v-for="file in (turn.attachments || []).filter(item => /\.csv$/i.test(item.name))" :key="file.id" :resource="file" :partner="partner" :model="model || 'system'"/></template><details v-if="turn.brief" class="assistant-brief-record"><summary>本轮已确认的工作范围</summary><p>目标：{{turn.brief.goal}}</p><p>成果：{{turn.brief.deliverable}}</p><p v-if="turn.brief.constraints">约束：{{turn.brief.constraints}}</p></details><details v-if="turn.events?.length" class="coding-tool-event" :open="mode==='work' && turn.status==='RUNNING'"><summary>{{mode==='work'?'执行进度':'执行记录'}} · {{turn.events.length}}</summary><ol class="assistant-events"><li v-for="(event,index) in turn.events" :key="index">{{event.label}}</li></ol></details><SmartRouterBadge :decision="turn.routerDecision" :allow-escalation="!actualMultimodalRetry(turn) || turn.status === 'SUCCEEDED'" :escalation-disabled="actualMultimodalRetry(turn) && !!routerRetryBlockReason" :escalation-hint="routerRetryBlockReason" @escalate="escalateTurn(turn)"/><VisionSummaryBadge v-if="turn.status==='SUCCEEDED'" :summary="turn.visionSummary"/><ReplyMarkdown v-if="turn.answer" :text="turn.answer"/><p v-else-if="turn.status==='RUNNING'" class="coding-thinking"><span></span>正在处理任务…</p><p v-if="turn.error" class="coding-error">{{turn.error}}</p><div class="assistant-artifacts"><a v-for="resource in turn.artifacts || []" :key="resource.id" :href="contentUrl(resource)" :download="resource.name"><StudioIcon name="document" :size="20"/>{{resource.name}}<StudioIcon name="download" :size="16"/></a><button v-if="turn.answer" class="quiet-button" @click="downloadText(turn)">下载回复 Markdown</button></div></article><div v-if="pending" class="assistant-pending"><p>{{pending.kind === 'router-retry' ? '换强模型重答' : pending.text}}</p><p>提交结果待确认，请先刷新状态。</p><button class="quiet-button" :disabled="busy" @click="refresh">刷新状态</button><button class="quiet-button" :disabled="busy" @click="send(true)">重试同一条消息</button></div>
         </div>
       </section>
       <aside v-if="mode==='work' && resultPanel && selected" class="coding-file-panel assistant-result-panel" aria-label="成果面板"><div class="panel-heading"><h2>成果与材料</h2><button class="icon-button" aria-label="关闭成果面板" @click="resultPanel=false">×</button></div><p v-if="!taskResources.length" class="muted">任务完成后，可在这里查看实际生成的文件。正文成果也可直接审阅与下载。</p><article v-for="resource in taskResources" :key="resource.id" class="assistant-resource-card"><img v-if="resource.mime?.startsWith('image/')" :src="contentUrl(resource,true)" :alt="resource.name" @click="preview=resource"/><strong>{{resource.name}}</strong><a :href="contentUrl(resource)" :download="resource.name">下载文件</a></article><details v-if="latestAnswer" class="assistant-output-preview" open><summary>最近成果预览</summary><ReplyMarkdown :text="latestAnswer"/></details></aside>
@@ -229,9 +263,10 @@ onBeforeUnmount(() => { save(); topbarObserver?.disconnect(); alive = false; epo
       <form class="coding-composer" @submit.prevent="send()">
         <details v-if="mode==='work'" class="assistant-work-brief" :open="showBrief"><summary @click.prevent="showBrief=!showBrief">本轮工作范围 <small>确认目标与成果后执行</small></summary><div class="assistant-brief-grid"><label>工作目标<input v-model="goal" data-testid="assistant-goal" maxlength="1000" placeholder="要解决什么问题" :disabled="busy||running||!!pending"/></label><label>交付成果<input v-model="deliverable" data-testid="assistant-deliverable" maxlength="1000" placeholder="例如：研究报告、Word 文稿、数据表" :disabled="busy||running||!!pending"/></label><label class="full">限制与要求<input v-model="constraints" data-testid="assistant-constraints" maxlength="2000" placeholder="范围、格式、证据要求或待澄清事项（选填）" :disabled="busy||running||!!pending"/></label></div><label class="assistant-confirm"><input v-model="confirmed" data-testid="assistant-confirmed" type="checkbox" :disabled="busy||running||!!pending"/>我已审阅本轮工作范围，同意按现有权限执行</label></details>
         <div class="assistant-attachment-chips"><span v-for="(file,index) in attachments" :key="file.id">{{file.name}}<button type="button" :aria-label="'移除 '+file.name" :disabled="busy||running||!!pending" @click="attachments.splice(index,1)">×</button></span></div>
-        <textarea v-model="draft" data-testid="assistant-prompt" aria-label="助手消息" rows="2" maxlength="12000" :disabled="busy||!!pending" :placeholder="mode==='work'?'补充任务要求或材料；Ctrl / ⌘ + Enter 提交':'想问什么，或从一个想法开始…'" @keydown="composeKeys"></textarea>
+        <VisionAttachmentHint :attachments="attachments" :supported="visionSupported"/>
+        <textarea v-model="draft" @paste="pasteImages" data-testid="assistant-prompt" aria-label="助手消息" rows="2" maxlength="12000" :disabled="busy||!!pending" :placeholder="mode==='work'?'补充任务要求或材料；Ctrl / ⌘ + Enter 提交':'想问什么，或从一个想法开始…'" @keydown="composeKeys"></textarea>
         <div class="coding-composer-toolbar"><div class="composer-controls"><button type="button" class="composer-chip" :disabled="busy||running||uploading||!!pending" @click="fileInput.click()" aria-label="上传材料"><StudioIcon name="plus" :size="17"/>{{uploading?'上传中':'材料'}}</button><select v-if="mode==='work'" v-model="skill" aria-label="本轮技能" :disabled="busy||running||!!pending" class="assistant-skill"><option value="auto">按任务需要</option><option v-for="s in textSkills" :key="s.id" :value="s.id">{{s.name}}</option></select><PartnerModelPicker v-model:reasoning-effort="reasoningEffort" :key="space" :partner-id="space" v-model:model-profile-id="model" :disabled="busy||running||!!pending" @ready="modelReady=$event" @catalog="modelCatalog=$event"/><RouterBudgetPicker v-if="routerActive" v-model="budgetMode" :disabled="busy||running||!!pending"/></div><button v-if="running" type="button" class="coding-stop" data-testid="assistant-cancel" aria-label="停止任务" :disabled="busy" @click="stop"><span></span></button><button v-else class="coding-send" type="submit" data-testid="assistant-send" aria-label="发送消息" :disabled="busy||loading||uploading||!!pending||!modelReady||!draft.trim()"><StudioIcon name="arrow" :size="21"/></button></div><input ref="fileInput" type="file" hidden multiple accept=".csv,.xlsx,.txt,.md,.docx,.pdf,.png,.jpg,.jpeg" @change="upload"/>
-      </form><div class="assistant-footnote"><span>{{mode==='work'?'切换空间后任务继续，执行状态与成果按账号保存。':'优先直接回答；按现有材料与权限处理请求。'}} 图片仅保存预览。</span><button v-if="draft||latestAnswer" @click="prepareHandoff">转交到 Coding…</button></div>
+      </form><div class="assistant-footnote"><span>{{mode==='work'?'切换空间后任务继续，执行状态与成果按账号保存。':'优先直接回答；按现有材料与权限处理请求。'}}</span><button v-if="draft||latestAnswer" @click="prepareHandoff">转交到 Coding…</button></div>
     </footer>
     <div v-if="handoff" class="assistant-dialog-backdrop" @click.self="closeHandoff"><section ref="handoffPanel" class="assistant-dialog" role="dialog" aria-modal="true" aria-label="转交到 Coding Agent"><h2>审阅转交内容</h2><p>只把下方文字添加到 Coding 新任务草稿。进入后选择项目并主动发送；不会自动携带聊天记录、文件或授权。</p><textarea v-model="handoffText" aria-label="转交的需求材料与目标" rows="10" maxlength="12000"/><p v-if="handoffError" class="coding-error" role="alert">{{handoffError}}</p><footer><button @click="closeHandoff">取消</button><button class="coding-primary" :disabled="!handoffText.trim()" @click="transfer">确认转交草稿</button></footer></section></div>
     <div v-if="preview" class="assistant-dialog-backdrop" @click.self="preview=null"><section ref="previewPanel" class="assistant-dialog" role="dialog" aria-modal="true" aria-label="图片预览"><button @click="preview=null">关闭预览</button><img :src="contentUrl(preview,true)" :alt="preview.name" style="max-width:100%"/></section></div>

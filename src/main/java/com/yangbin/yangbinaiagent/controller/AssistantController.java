@@ -40,6 +40,14 @@ public class AssistantController {
     public PartnerChatService.Page stop(@PathVariable String partnerId,@PathVariable String id,@RequestParam String mode)throws Exception {
         return service.cancel(partnerId,id,mode);
     }
+    public record RouterRetry(String requestId,int expectedRevision,String turnId) {}
+    @PostMapping("/conversations/{id}/router-retry")
+    public ResponseEntity<PartnerChatService.Page> routerRetry(@PathVariable String partnerId,@PathVariable String id,
+            @RequestParam String mode,@RequestBody RouterRetry input)throws Exception {
+        if(input==null)throw new IllegalArgumentException("请选择原消息");
+        service.retryStronger(partnerId,id,mode,input.requestId(),input.expectedRevision(),input.turnId());
+        return ResponseEntity.accepted().body(service.page(partnerId,id,null,8,mode));
+    }
     @GetMapping(value="/conversations/{id}/events",produces=MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<Object>> events(@PathVariable String partnerId,@PathVariable String id,@RequestParam String mode)throws Exception {
         service.inMode(partnerId,id,mode); // Reject wrong account/workspace before opening a stream.

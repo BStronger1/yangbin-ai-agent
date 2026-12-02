@@ -15,13 +15,23 @@ public class HybridRetrievalEngine implements Reranker {
         public static Mode parse(String value) { try {return valueOf(value.toUpperCase(Locale.ROOT));} catch(Exception e) {throw new IllegalArgumentException("Unknown retrieval mode");} }
     }
     public record SearchHit(Document document,double finalScore,double denseScore,double bm25Score,double rrfScore,
-                            double rerankScore,String retrievalMode,String citationId,String sectionHeading,int offset) {}
+                            double rerankScore,String retrievalMode,String citationId,String sectionHeading,int offset,
+                            String modality,int pageNo,String previewAssetId,String caption) {
+        public SearchHit(Document document,double finalScore,double denseScore,double bm25Score,double rrfScore,
+                         double rerankScore,String retrievalMode,String citationId,String sectionHeading,int offset){
+            this(document,finalScore,denseScore,bm25Score,rrfScore,rerankScore,retrievalMode,citationId,sectionHeading,offset,
+                documentModality(document),numberMetadata(document,"pageNo"),stringMetadata(document,"previewAssetId"),stringMetadata(document,"caption"));
+        }
+    }
     private record IndexedChunk(Document document,Map<String,Integer> frequencies,int length) {}
     private static final Pattern TOKENS=Pattern.compile("/?[A-Za-z0-9][A-Za-z0-9_./-]*|[\\p{IsHan}]+");
     private static final Pattern CAMEL=Pattern.compile("([a-z])([A-Z])");
     private static final Pattern PARTS=Pattern.compile("[^a-z0-9]+");
     private static final Pattern TRAILING_DOTS=Pattern.compile("[.]+$");
     private static final Pattern HEADING=Pattern.compile("(?m)^#{1,3}[ \\t]+(.+)$");
+    private static final Set<String> MODALITIES=Set.of("all","text","table","figure","ocr_page");
+    private static final Pattern TABLE_INTENT=Pattern.compile("表格|数据表|指标|报表|财务表|表[中内里0-9]|(?:^|\\s)表(?:\\s|$)|\\btables?\\b",Pattern.CASE_INSENSITIVE);
+    private static final Pattern FIGURE_INTENT=Pattern.compile("图表|曲线|架构图|流程图|截图|图[中内里0-9]|(?:^|\\s)图(?:\\s|$)|\\b(?:charts?|figures?|diagrams?)\\b",Pattern.CASE_INSENSITIVE);
     private final ReentrantReadWriteLock lock=new ReentrantReadWriteLock();
     private final Map<String,IndexedChunk> chunks=new LinkedHashMap<>();
     private final Map<String,Set<String>> inverted=new HashMap<>();
@@ -109,6 +119,43 @@ public class HybridRetrievalEngine implements Reranker {
             start=next;
         }return out;
     }
+    /** A table or figure is one evidence unit, including its caption and every data row. */
+    public List<Document> chunkStructuredDocument(String docId,String filename,List<MultimodalDocumentParser.ParsedBlock> blocks,String owner){
+        if(blocks==null||blocks.isEmpty())return List.of();
+        var result=new ArrayList<Document>();int blockIndex=0,documentOffset=0;
+        for(var block:blocks){
+            if(block==null)throw new IllegalArgumentException("Structured block is required");
+            String modality=normalizeModalityFilter(block.modality());
+            if("all".equals(modality))throw new IllegalArgumentException("Block modality must be concrete");
+            String caption=block.caption()==null?"":block.caption();String text=block.text()==null?"":block.text();
+            String content=caption.isBlank()||text.startsWith(caption)?text:caption+"\n"+text;
+            if(content.isBlank()){blockIndex++;continue;}
+            String blockPrefix=docId+"-b"+(blockIndex++);
+            List<Document> parts=("table".equals(modality)||"figure".equals(modality))
+                ?List.of(new Document(blockPrefix,content,Map.of("offset",0)))
+                :chunkDocument(blockPrefix,filename,content,owner);
+            for(var part:parts){
+                var metadata=new HashMap<String,Object>(part.getMetadata());
+                metadata.put("documentId",docId);metadata.put("filename",filename);metadata.put("owner",owner);
+                metadata.put("modality",modality);metadata.put("pageNo",block.pageNo());metadata.put("blockId",block.blockId()==null?"":block.blockId());
+                metadata.put("previewAssetId",block.previewAssetId()==null?"":block.previewAssetId());metadata.put("caption",caption);
+                metadata.put("sectionHeading",block.sectionHeading()==null?"":block.sectionHeading());
+                metadata.put("offset",documentOffset+numberMetadata(part,"offset"));metadata.put("chunkIndex",result.size());
+                result.add(new Document(part.getId(),part.getText(),metadata));
+            }
+            documentOffset+=content.length();
+        }
+        return List.copyOf(result);
+    }
+    public static String normalizeModalityFilter(String value){
+        String normalized=value==null||value.isBlank()?"all":value.trim().toLowerCase(Locale.ROOT);
+        if(!MODALITIES.contains(normalized))throw new IllegalArgumentException("Unknown modality; expected all, text, table, figure or ocr_page");
+        return normalized;
+    }
+    private static String stringMetadata(Document document,String key){Object value=document.getMetadata().get(key);return value==null?"":String.valueOf(value);}
+    private static int numberMetadata(Document document,String key){Object value=document.getMetadata().get(key);return value instanceof Number n?n.intValue():0;}
+    private static String documentModality(Document document){String value=stringMetadata(document,"modality");return value.isBlank()?"text":value;}
+    private static boolean matchesModality(Document document,String filter){return "all".equals(filter)||filter.equals(documentModality(document));}
     private static Document snapshot(Document d){
         var builder=Document.builder().id(d.getId()).text(d.getText()).metadata(new HashMap<>(d.getMetadata()));
         if(d.getScore()!=null)builder.score(d.getScore());return builder.build();
@@ -127,21 +174,28 @@ public class HybridRetrievalEngine implements Reranker {
         for(String id:ids){var c=chunks.remove(id);for(String token:c.frequencies.keySet()){var posting=inverted.get(token);posting.remove(id);if(posting.isEmpty())inverted.remove(token);}}}
     private boolean visible(Document d,String owner){Object o=d.getMetadata().get("owner");return "public".equals(o)||(owner!=null&&owner.equals(o));}
     public List<SearchHit> search(String query,String owner,int topK,Mode mode,List<Document> denseCandidates){
+        return search(query,owner,topK,mode,denseCandidates,"all");
+    }
+    public List<SearchHit> search(String query,String owner,int topK,Mode mode,List<Document> denseCandidates,String modalityFilter){
+        String filter=normalizeModalityFilter(modalityFilter);
         if(query==null||query.isBlank()||topK<=0)return List.of();
         lock.readLock().lock();try{
             var bm=new HashMap<String,Double>();var docs=new LinkedHashMap<String,Document>();
-            var visible=chunks.values().stream().filter(c->visible(c.document,owner)).toList();
+            var visible=chunks.values().stream().filter(c->visible(c.document,owner)&&matchesModality(c.document,filter)).toList();
             double avg=visible.stream().mapToInt(IndexedChunk::length).average().orElse(1);int n=visible.size();
             if(mode!=Mode.DENSE_ONLY)for(String term:new HashSet<>(tokenize(query))){var posting=inverted.getOrDefault(term,Set.of());
-                long df=posting.stream().filter(id->visible(chunks.get(id).document,owner)).count();double idf=Math.log(1+(n-df+0.5)/(df+0.5));
-                for(String id:posting){var c=chunks.get(id);if(!visible(c.document,owner))continue;int tf=c.frequencies.get(term);double score=idf*tf*2.5/(tf+1.5*(0.25+0.75*c.length/Math.max(1,avg)));bm.merge(id,score,Double::sum);docs.put(id,c.document);}}
+                long df=posting.stream().filter(id->visible(chunks.get(id).document,owner)&&matchesModality(chunks.get(id).document,filter)).count();double idf=Math.log(1+(n-df+0.5)/(df+0.5));
+                for(String id:posting){var c=chunks.get(id);if(!visible(c.document,owner)||!matchesModality(c.document,filter))continue;int tf=c.frequencies.get(term);double score=idf*tf*2.5/(tf+1.5*(0.25+0.75*c.length/Math.max(1,avg)));bm.merge(id,score,Double::sum);docs.put(id,c.document);}}
             var bmIds=bm.keySet().stream().sorted(Comparator.<String>comparingDouble(bm::get).reversed().thenComparing(s->s)).limit(12).toList();
-            var dense=new LinkedHashMap<String,Double>();if(mode!=Mode.BM25_ONLY&&denseCandidates!=null)for(Document d:denseCandidates){if(!visible(d,owner))continue;if(dense.size()>=12)break;dense.putIfAbsent(d.getId(),d.getScore()==null?0.0:d.getScore());docs.putIfAbsent(d.getId(),d);}
+            var dense=new LinkedHashMap<String,Double>();if(mode!=Mode.BM25_ONLY&&denseCandidates!=null)for(Document d:denseCandidates){if(!visible(d,owner)||!matchesModality(d,filter))continue;if(dense.size()>=12)break;dense.putIfAbsent(d.getId(),d.getScore()==null?0.0:d.getScore());docs.putIfAbsent(d.getId(),d);}
             var scores=new LinkedHashMap<String,Double>();int rank=0;for(String id:dense.keySet())scores.merge(id,1.0/(60+(++rank)),Double::sum);
             rank=0;for(String id:bmIds)scores.merge(id,1.0/(60+(++rank)),Double::sum);
             List<String> ids=new ArrayList<>(scores.keySet());
             List<Double> reranked=mode==Mode.HYBRID_RRF_RERANK?(remote==null?rerank(query,ids.stream().map(docs::get).toList()):remote.rerank(query,ids.stream().map(docs::get).toList())):Collections.nCopies(ids.size(),0.0);
             var hits=new ArrayList<SearchHit>();for(int i=0;i<ids.size();i++){String id=ids.get(i);Document d=docs.get(id);double r=reranked.get(i),rrf=scores.get(id);
+                // Only explicit modality intent changes structured candidates; plain text scores are untouched.
+                if(mode==Mode.HYBRID_RRF_RERANK&&r>0&&(("table".equals(documentModality(d))&&TABLE_INTENT.matcher(query).find())
+                    ||("figure".equals(documentModality(d))&&FIGURE_INTENT.matcher(query).find())))r+=0.025*Math.min(1,r/0.15);
                 double finalScore=switch(mode){case DENSE_ONLY->dense.getOrDefault(id,0.0);case BM25_ONLY->bm.getOrDefault(id,0.0);case HYBRID_RRF->rrf;case HYBRID_RRF_RERANK->rrf+r;};
                 var meta=d.getMetadata();hits.add(new SearchHit(snapshot(d),finalScore,dense.getOrDefault(id,0.0),bm.getOrDefault(id,0.0),rrf,r,mode.name().toLowerCase(Locale.ROOT),id,String.valueOf(meta.getOrDefault("sectionHeading","")),((Number)meta.getOrDefault("offset",0)).intValue()));}
             return hits.stream().sorted(Comparator.comparingDouble(SearchHit::finalScore).reversed().thenComparing(h->h.document().getId())).limit(topK).toList();

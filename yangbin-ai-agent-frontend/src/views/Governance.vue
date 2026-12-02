@@ -14,7 +14,7 @@ const traceDuration=item=>Math.max(1,finiteMs(item?.durationMs),...(item?.spans|
 const spanStyle=(span,item)=>({left:`${Math.min(100,finiteMs(span.offsetMs)/traceDuration(item)*100)}%`,width:`${Math.min(100-finiteMs(span.offsetMs)/traceDuration(item)*100,finiteMs(span.durationMs)/traceDuration(item)*100)}%`})
 const metaCounters=new Set(['hitCount','durationMs','latencyMs','ttftMs','tpotMs','inputTokens','outputTokens','count','attempts','toolCount','passedCount','failedCount'])
 const metaBooleans=new Set(['shadowOnly','applied','fallback'])
-const metaEnums={tier:new Set(['local','flash','pro','unknown']),intent:new Set(['coding_debug_repair','general_chat_qa','knowledge_rag_query','local_file_workspace_op','memory_manage_recall','out_of_scope_or_unsafe','task_plan_clarify','tool_mcp_a2a_orchestration','writing_blog_edit','unknown']),retrievalMode:new Set(['DENSE_ONLY','BM25_ONLY','HYBRID_RRF','HYBRID_RRF_RERANK','UNKNOWN'])}
+const metaEnums={tier:new Set(['local','flash','pro','mm_ocr_text','mm_local_vlm','mm_cloud_vlm','abstain','unknown']),intent:new Set(['coding_debug_repair','general_chat_qa','knowledge_rag_query','local_file_workspace_op','memory_manage_recall','out_of_scope_or_unsafe','task_plan_clarify','tool_mcp_a2a_orchestration','writing_blog_edit','ocr_text_screenshot','single_chart_ui','multi_image_complex','visual_code_debug','unknown']),modality:new Set(['text','multimodal']),routingModality:new Set(['text','multimodal']),retrievalMode:new Set(['DENSE_ONLY','BM25_ONLY','HYBRID_RRF','HYBRID_RRF_RERANK','UNKNOWN'])}
 // Only operational scalars become chips; arbitrary nested or text payloads stay invisible.
 const metadataChips=meta=>Object.entries(meta||{}).filter(([key,value])=>metaBooleans.has(key)&&typeof value==='boolean'||metaCounters.has(key)&&typeof value==='number'&&Number.isFinite(value)&&value>=0||Object.hasOwn(metaEnums,key)&&metaEnums[key].has(value)).slice(0,12)
 let traceEpoch=0
@@ -44,9 +44,13 @@ async function exportTrace(){
 const routerCanaryActive=computed(()=>Boolean(routerStatus.value?.canaryActive||routerCapability.value?.canaryActive))
 const escalationFeedbackCount=computed(()=>Number.isSafeInteger(routerStatus.value?.escalationFeedbackCount)&&routerStatus.value.escalationFeedbackCount>=0?routerStatus.value.escalationFeedbackCount:null)
 const routerStateLabel=computed(()=>routerCapability.value?.enabled!==true?'默认关闭':routerCanaryActive.value?'金丝雀灰度（仅本账号生效）':routerStatus.value?.shadowOnly||routerCapability.value?.shadowOnly?'影子模式':'全量灰度已启用')
-const routerTiers=[{key:'local',name:'Qwen3-4B'},{key:'flash',name:'DeepSeek Flash'},{key:'pro',name:'DeepSeek Pro'},{key:'abstain',name:'安全回退'}]
-const tierTotal=computed(()=>routerTiers.reduce((sum,tier)=>sum+Math.max(0,Number(routerStatus.value?.tierCounts?.[tier.key])||0),0))
-const tierPercent=key=>tierTotal.value?Math.max(0,Number(routerStatus.value?.tierCounts?.[key])||0)/tierTotal.value*100:0
+const multimodalEnabled=computed(()=>routerStatus.value?.multimodalEnabled ?? routerCapability.value?.multimodalEnabled)
+const multimodalTiers=[{key:'mm_ocr_text',name:'OCR+轻量文本'},{key:'mm_local_vlm',name:'本地 7B VLM'},{key:'mm_cloud_vlm',name:'云端旗舰 VLM'}]
+const hasMultimodalCounts=computed(()=>multimodalTiers.some(tier=>Object.hasOwn(routerStatus.value?.tierCounts||{},tier.key)))
+const routerTiers=computed(()=>[{key:'local',name:'Qwen3-4B'},{key:'flash',name:'DeepSeek Flash'},{key:'pro',name:'DeepSeek Pro'},...(multimodalEnabled.value===true||hasMultimodalCounts.value?multimodalTiers:[]),{key:'abstain',name:'安全回退'}])
+const tierCount=key=>{const value=Number(routerStatus.value?.tierCounts?.[key]);return Number.isFinite(value)&&value>=0?value:0}
+const tierTotal=computed(()=>routerTiers.value.reduce((sum,tier)=>sum+tierCount(tier.key),0))
+const tierPercent=key=>tierTotal.value?tierCount(key)/tierTotal.value*100:0
 // Old installations and fixtures omit router endpoints. Capabilities is the opt-in gate.
 async function readRouter(){
  const {data:capabilities}=await api.get('/ai/capabilities')
@@ -119,10 +123,11 @@ onBeforeUnmount(()=>{closed=true;epoch++;traceEpoch++})
 </section>
 <section class="panel router-telemetry" data-testid="router-telemetry">
  <div class="telemetry-heading"><div><span class="telemetry-eyebrow">ROUTING INTELLIGENCE</span><h2>64M 智能路由引擎遥测</h2></div><span class="engine-status" :class="{enabled:routerCapability?.enabled===true}"><i></i>{{routerStateLabel}}</span></div>
+ <p v-if="typeof multimodalEnabled==='boolean'" class="muted" data-testid="router-multimodal-status">多模态路由：{{multimodalEnabled?'已启用':'未启用'}}</p>
  <template v-if="routerStatus">
   <div class="telemetry-circuit"><span class="circuit-dot" :class="{cooling:routerStatus.circuitOpen}"></span>熔断器：{{routerStatus.circuitOpen?'熔断冷却中':'健康'}}<span class="muted">{{routerStatus.circuitOpen?'已自动回退，冷却后恢复探测':'异常请求自动安全回退'}}</span><span v-if="escalationFeedbackCount!==null" class="engine-status" data-testid="router-escalation-count">升档反馈 {{number(escalationFeedbackCount)}}</span></div>
   <div class="telemetry-metrics"><div><span>总路由决策数</span><strong>{{number(routerStatus.totalDecisions)}}</strong></div><div><span>实际命中数</span><strong>{{number(routerStatus.appliedCount)}}</strong></div><div><span>安全回退数</span><strong>{{number(routerStatus.fallbackCount)}}</strong></div><div><span>平均耗时</span><strong>{{routerStatus.avgLatencyMs==null?'未知':Number(routerStatus.avgLatencyMs).toFixed(1)}} <small>ms</small></strong></div></div>
-  <div class="telemetry-distribution"><h3>档位命中分布</h3><div v-for="tier in routerTiers" :key="tier.key" class="telemetry-tier" :data-tier="tier.key"><div><span>{{tier.name}} <small>{{tier.key}}</small></span><span>{{number(routerStatus.tierCounts?.[tier.key]??0)}} <small>· {{tierPercent(tier.key).toFixed(1)}}%</small></span></div><div class="telemetry-track"><span :style="{width:tierPercent(tier.key)+'%'}"></span></div></div></div>
+  <div class="telemetry-distribution"><h3>档位命中分布</h3><div v-for="tier in routerTiers" :key="tier.key" class="telemetry-tier" :data-tier="tier.key"><div><span>{{tier.name}} <small>{{tier.key}}</small></span><span>{{number(tierCount(tier.key))}} <small>· {{tierPercent(tier.key).toFixed(1)}}%</small></span></div><div class="telemetry-track"><span :style="{width:tierPercent(tier.key)+'%'}"></span></div></div></div>
   <p class="muted telemetry-footnote">引擎累计观测{{routerStatus.shadowObservedCount?` · 影子观测 ${number(routerStatus.shadowObservedCount)} 次`:''}} · {{routerCanaryActive?`金丝雀灰度生效中（白名单 ${number(routerStatus.canaryUserCount??1)} 个账号，其余账号保持影子观测）。`:routerStatus.shadowOnly?'影子模式仅观测，不改变实际执行模型。':'实际费用以供应商账单为准。'}}</p>
  </template>
  <p v-else class="muted telemetry-empty">{{loading?'正在读取引擎状态…':routerCapability?.enabled===true?'路由遥测暂不可用，对话仍可正常使用。':'智能路由默认关闭，当前对话继续使用所选模型。'}}</p>

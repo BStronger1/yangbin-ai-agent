@@ -16,7 +16,9 @@ import java.util.*;
 /** Model listing only: no inference calls, key-bearing redirects, retries, or unbounded pagination. */
 public final class ModelDiscovery {
     private ModelDiscovery(){}
-    public record Discovered(String id,String name,List<String> reasoningEfforts){}
+    public record Discovered(String id,String name,List<String> reasoningEfforts,boolean visionSupported){
+        public Discovered(String id,String name,List<String> reasoningEfforts){this(id,name,reasoningEfforts,ModelReasoning.visionSupported(null,id));}
+    }
     private static final java.util.concurrent.ScheduledExecutorService DEADLINES=java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"model-discovery-deadline");t.setDaemon(true);return t;});
     private static final int MAX_BYTES=2*1024*1024, MAX_MODELS=1000, MAX_PAGES=10;
     public static List<Discovered> fetch(ObjectMapper json,String provider,String baseUrl,String key,boolean allowPrivate)throws IOException {
@@ -47,7 +49,7 @@ public final class ModelDiscovery {
                 for(JsonNode model:data.path("data")){
                     String id=model.path("id").asText("");if(!safe(id,200)||id.contains(key))throw new IOException("模型列表包含无效 ID");
                     String name=model.path("display_name").asText(model.path("name").asText(id));if(!safe(name,80)||name.contains(key))name=id;
-                    result.put(id,new Discovered(id,name,ModelReasoning.supported(provider,id,model)));if(result.size()>MAX_MODELS)throw new IOException("模型列表数量超过上限，请手动添加需要的模型 ID");
+                    result.put(id,new Discovered(id,name,ModelReasoning.supported(provider,id,model),ModelReasoning.visionSupported(provider,id,model)));if(result.size()>MAX_MODELS)throw new IOException("模型列表数量超过上限，请手动添加需要的模型 ID");
                 }
                 if(!data.path("has_more").asBoolean(false))return List.copyOf(result.values());
                 cursor=data.path("last_id").asText("");if(cursor.isBlank()&&data.path("data").size()>0)cursor=data.path("data").get(data.path("data").size()-1).path("id").asText("");

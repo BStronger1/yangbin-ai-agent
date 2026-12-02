@@ -1,7 +1,10 @@
 package com.yangbin.yangbinaiagent.rag;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.yangbin.yangbinaiagent.security.UserContext;
+import com.yangbin.yangbinaiagent.work.VisionFallbackClient;
+import com.yangbin.yangbinaiagent.work.VisionImageProcessor;
 import com.itextpdf.kernel.pdf.*;
 import com.itextpdf.kernel.pdf.canvas.parser.PdfTextExtractor;
 import org.springframework.ai.document.Document;
@@ -19,34 +22,50 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 @ConditionalOnProperty(name="app.rag.enabled",havingValue="true")
 public class KnowledgeDocuments {
-    public record Entry(String id,String filename,String text,String state,int chunks,boolean builtin,String error,String owner) {
-        public Entry {if(owner==null)owner=builtin?"public":"admin";}
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Entry(String id,String filename,String text,String state,int chunks,boolean builtin,String error,String owner,
+                        String parseMode,int pageCount,int tableCount,int figureCount,List<MultimodalDocumentParser.ParsedBlock> blocks) {
+        public Entry {if(owner==null)owner=builtin?"public":"admin";blocks=blocks==null?List.of():List.copyOf(blocks);}
+        public Entry(String id,String filename,String text,String state,int chunks,boolean builtin,String error,String owner) {
+            this(id,filename,text,state,chunks,builtin,error,owner,null,0,0,0,List.of());
+        }
     }
     private final Map<String,Entry> entries=new ConcurrentHashMap<>();
     private final VectorStore store;
     private final Path root;
     private final ObjectMapper json;
     private final HybridRetrievalEngine engine;
+    private final MultimodalDocumentParser parser;
+    private final VisionFallbackClient ocr;
+    private final KnowledgeAssets assets;
     public KnowledgeDocuments(@Qualifier("loveAppVectorStore") VectorStore store, LoveAppDocumentLoader loader,
             ObjectMapper json,@Value("${app.rag.upload-dir:tmp/knowledge}") String directory) throws IOException {
         this(store,loader,json,directory,new HybridRetrievalEngine());
     }
-    @Autowired
     public KnowledgeDocuments(@Qualifier("loveAppVectorStore") VectorStore store, LoveAppDocumentLoader loader,
             ObjectMapper json,@Value("${app.rag.upload-dir:tmp/knowledge}") String directory, HybridRetrievalEngine engine) throws IOException {
-        this.store=store;this.json=json;this.engine=engine;this.root=Path.of(directory);Files.createDirectories(root);
+        this(store,loader,json,directory,engine,new MultimodalDocumentParser(json,"",15000,false),new VisionFallbackClient(json,"",8000));
+    }
+    @Autowired
+    public KnowledgeDocuments(@Qualifier("loveAppVectorStore") VectorStore store, LoveAppDocumentLoader loader,
+            ObjectMapper json,@Value("${app.rag.upload-dir:tmp/knowledge}") String directory, HybridRetrievalEngine engine,
+            MultimodalDocumentParser parser, VisionFallbackClient ocr) throws IOException {
+        this.store=store;this.json=json;this.engine=engine;this.parser=parser;this.ocr=ocr;this.root=Path.of(directory).toAbsolutePath().normalize();
+        KnowledgeAssets.checked(root);Files.createDirectories(root);KnowledgeAssets.checked(root);this.assets=new KnowledgeAssets(root,json);
         var groups=new TreeMap<String,StringBuilder>();
         for(var doc:loader.loadMarkdowns()) groups.computeIfAbsent(doc.getMetadata().get("filename").toString(),k->new StringBuilder()).append(doc.getText()).append("\n");
         groups.forEach((name,text)->{String id="builtin-"+name;var docs=engine.chunkDocument(id,name,text.toString(),"public");
             entries.put(id,new Entry(id,name,text.toString(),"READY",docs.size(),true,"","public"));engine.upsertDocument(id,docs);});
         try(var files=Files.list(root)) {
             for(Path file:files.filter(p->p.getFileName().toString().matches("(?:blog-)?[a-f0-9-]{36}\\.json")).toList()) {
+                KnowledgeAssets.checked(file);
                 Entry e=json.readValue(file.toFile(),Entry.class);
-                try { index(e); } catch(Exception ex) { synchronized(store){store.delete(chunkIds(e));engine.removeDocument(e.id());} entries.put(e.id(),new Entry(e.id(),e.filename(),e.text(),"FAILED",0,false,"索引失败，请重试",e.owner())); }
+                if(!file.getFileName().toString().equals(e.id()+".json")||!UserContext.validId(e.owner()))throw new IOException("知识库记录标识无效");
+                try { index(e); } catch(Exception ex) { synchronized(store){try{store.delete(chunkIds(e));}catch(Exception cleanup){if(cleanup!=ex)ex.addSuppressed(cleanup);}engine.removeDocument(e.id());}cleanupAssets(e,ex);entries.put(e.id(),state(e,"FAILED",0,"索引失败，请重试")); }
             }
         }
     }
-    public List<Entry> list(){return entries.values().stream().filter(this::visible).sorted(Comparator.comparing(Entry::filename)).map(e->new Entry(e.id(),e.filename(),"",e.state(),e.chunks(),e.builtin(),e.error(),e.owner())).toList();}
+    public List<Entry> list(){return entries.values().stream().filter(this::visible).sorted(Comparator.comparing(Entry::filename)).map(e->new Entry(e.id(),e.filename(),"",e.state(),e.chunks(),e.builtin(),e.error(),e.owner(),e.parseMode(),e.pageCount(),e.tableCount(),e.figureCount(),List.of())).toList();}
     private boolean visible(Entry e){return e.builtin()||e.owner().equals(UserContext.current().id());}
     public Entry detail(String id){var e=entries.get(id);if(e==null||!visible(e))throw new IllegalArgumentException("文档不存在");return e;}
     public synchronized Entry upload(MultipartFile file) throws IOException {
@@ -54,28 +73,74 @@ public class KnowledgeDocuments {
         checkQuota();
         String name=Optional.ofNullable(file.getOriginalFilename()).orElse("");
         if(name.length()>120||name.contains("/")||name.contains("\\")||name.chars().anyMatch(Character::isISOControl))throw new IllegalArgumentException("无效文件名");
-        String lower=name.toLowerCase(Locale.ROOT),text;
+        String lower=name.toLowerCase(Locale.ROOT),text,parseMode="text";
+        int pageCount=0;
+        List<MultimodalDocumentParser.ParsedBlock> blocks=List.of();
+        Map<String,MultimodalDocumentParser.PreviewAsset> previews=new LinkedHashMap<>();
         if(lower.endsWith(".pdf")) {
-            var out=new StringBuilder();
-            try(var pdf=new PdfDocument(new PdfReader(file.getInputStream()))) {
-                if(pdf.getNumberOfPages()>100)throw new IllegalArgumentException("PDF 最多 100 页");
+            var out=new StringBuilder();byte[] bytes=file.getBytes();int lowDensityPages=0;
+            try(var pdf=new PdfDocument(new PdfReader(new ByteArrayInputStream(bytes)))) {
+                pageCount=pdf.getNumberOfPages();
+                if(pageCount<1||pageCount>100)throw new IllegalArgumentException("PDF 最多 100 页");
                 for(int i=1;i<=pdf.getNumberOfPages();i++) {
-                    out.append(PdfTextExtractor.getTextFromPage(pdf.getPage(i))).append("\n");
+                    String pageText=PdfTextExtractor.getTextFromPage(pdf.getPage(i));
+                    if(pageText.replaceAll("\\s+","").length()<40)lowDensityPages++;
+                    out.append(pageText).append("\n");
                     if(out.length()>60000)throw new IllegalArgumentException("解析后文本最多 60000 字符");
                 }
             }
-            text=out.toString();
+            text=out.toString();parseMode="itext";
+            if(parser.enabled()&&(lowDensityPages>0||parser.parseAllPdf())) {
+                var parsed=parser.parse(name,"application/pdf",bytes);
+                if(parsed.isPresent()) {
+                    var result=parsed.get();blocks=result.blocks();previews.putAll(result.assets());pageCount=result.pageCount();
+                    text=structuredText(blocks);parseMode="multimodal_sidecar";
+                } else parseMode="itext_fallback";
+            }
+            if(text.isBlank())throw new IllegalArgumentException("扫描 PDF 没有可索引文本；请启用多模态解析边车并确认解析成功");
+        } else if(lower.endsWith(".png")||lower.endsWith(".jpg")||lower.endsWith(".jpeg")) {
+            String mime=lower.endsWith(".png")?"image/png":"image/jpeg";
+            var prepared=new VisionImageProcessor().prepare(file.getBytes(),name,mime);
+            var parsed=parser.enabled()?parser.parse(name,prepared.mime(),prepared.bytes()):Optional.<MultimodalDocumentParser.ParsedDocument>empty();
+            if(parsed.isPresent()) {
+                var result=parsed.get();blocks=result.blocks();previews.putAll(result.assets());pageCount=result.pageCount();parseMode="multimodal_sidecar";
+            } else {
+                var extracted=ocr.extractText(prepared);
+                if(extracted.isEmpty())throw new IllegalArgumentException("图片没有可索引文本；请启用多模态解析或 OCR 边车并确认解析成功");
+                blocks=List.of(new MultimodalDocumentParser.ParsedBlock("ocr-1","ocr_page",1,"","",extracted.get(),""));
+                pageCount=1;parseMode="ocr_fallback";
+            }
+            String previewId="original";while(previews.containsKey(previewId))previewId+="_";
+            previews.put(previewId,new MultimodalDocumentParser.PreviewAsset(previewId,prepared.mime(),prepared.bytes()));
+            String imageId=previewId;
+            blocks=blocks.stream().map(b->b.previewAssetId().isBlank()?new MultimodalDocumentParser.ParsedBlock(b.blockId(),b.modality(),b.pageNo(),b.sectionHeading(),b.caption(),b.text(),imageId):b).toList();
+            text=structuredText(blocks);
         } else if(lower.endsWith(".md")||lower.endsWith(".txt")) {
             try {text=StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(file.getBytes())).toString();}
             catch(CharacterCodingException ex){throw new IllegalArgumentException("文本文件必须使用 UTF-8 编码");}
-        } else throw new IllegalArgumentException("支持 Markdown、TXT 和含文本的 PDF");
+        } else throw new IllegalArgumentException("支持 Markdown、TXT、PDF、PNG 和 JPG（不超过 1 MB）");
         if(text.isBlank()||text.length()>60000||text.indexOf('\0')>=0)throw new IllegalArgumentException("没有可索引文本或超过 60000 字符；扫描 PDF 请先 OCR");
-        Entry e=new Entry(UUID.randomUUID().toString(),name,text,"INDEXING",0,false,"",UserContext.current().id());
+        Entry e=new Entry(UUID.randomUUID().toString(),name,text,"INDEXING",0,false,"",UserContext.current().id(),parseMode,pageCount,
+                (int)blocks.stream().filter(b->b.modality().equals("table")).count(),(int)blocks.stream().filter(b->b.modality().equals("figure")).count(),blocks);
         entries.put(e.id(),e);
         synchronized(store){
-            try {index(e);save(entries.get(e.id()));return detail(e.id());}
-            catch(Exception ex){try{store.delete(chunkIds(e));}catch(Exception cleanup){if(cleanup!=ex)ex.addSuppressed(cleanup);}engine.removeDocument(e.id());entries.remove(e.id());throw new IllegalStateException("文档索引失败，未保存，请稍后重试",ex);}
+            try {assets.save(e.owner(),e.id(),previews);index(e);save(entries.get(e.id()));return detail(e.id());}
+            catch(Exception ex){try{store.delete(chunkIds(e));}catch(Exception cleanup){if(cleanup!=ex)ex.addSuppressed(cleanup);}engine.removeDocument(e.id());entries.remove(e.id());try{assets.delete(e.owner(),e.id());Files.deleteIfExists(root.resolve(e.id()+".json"));}catch(Exception cleanup){ex.addSuppressed(cleanup);}throw new IllegalStateException("文档索引失败，未保存，请稍后重试",ex);}
         }
+    }
+    private static String structuredText(List<MultimodalDocumentParser.ParsedBlock> blocks) {
+        return blocks.stream().map(b->String.join("\n",b.sectionHeading(),b.caption(),b.text()).strip()).collect(java.util.stream.Collectors.joining("\n\n"));
+    }
+    private static Entry state(Entry e,String state,int chunks,String error) {
+        return new Entry(e.id(),e.filename(),e.text(),state,chunks,e.builtin(),error,e.owner(),e.parseMode(),e.pageCount(),e.tableCount(),e.figureCount(),e.blocks());
+    }
+    private void cleanupAssets(Entry e,Exception failure) {
+        try{assets.delete(e.owner(),e.id());}catch(Exception cleanup){if(cleanup!=failure)failure.addSuppressed(cleanup);}
+    }
+    public MultimodalDocumentParser.PreviewAsset asset(String id,String assetId)throws IOException {
+        Entry e=detail(id);
+        if(!MultimodalDocumentParser.validAssetId(assetId)||e.blocks().stream().noneMatch(b->assetId.equals(b.previewAssetId())))throw new FileNotFoundException("预览资源不存在");
+        return assets.read(e.owner(),e.id(),assetId);
     }
     private void checkQuota() {
         if(entries.values().stream().filter(e->!e.builtin()&&visible(e)).count()>=100)throw new IllegalArgumentException("最多保存 100 个上传文档");
@@ -113,7 +178,8 @@ public class KnowledgeDocuments {
         String version = e.id().startsWith("blog-")
                 ? "-" + UUID.nameUUIDFromBytes((e.filename() + "\0" + e.text()).getBytes(StandardCharsets.UTF_8))
                 : "";
-        return engine.chunkDocument(e.id(),e.filename(),e.text(),e.owner()).stream().map(d -> {
+        var chunks=e.blocks().isEmpty()?engine.chunkDocument(e.id(),e.filename(),e.text(),e.owner()):engine.chunkStructuredDocument(e.id(),e.filename(),e.blocks(),e.owner());
+        return chunks.stream().map(d -> {
             var metadata = new HashMap<>(d.getMetadata());
             metadata.put("owner",e.owner());
             return new Document(d.getId() + version,d.getText(),metadata);
@@ -122,18 +188,19 @@ public class KnowledgeDocuments {
     private List<String> chunkIds(Entry e){return indexedChunks(e).stream().map(Document::getId).toList();}
     private void index(Entry e){
         var docs=indexedChunks(e);
-        entries.put(e.id(),new Entry(e.id(),e.filename(),e.text(),"INDEXING",docs.size(),false,"",e.owner()));
+        entries.put(e.id(),state(e,"INDEXING",docs.size(),""));
         synchronized(store){store.add(docs);engine.upsertDocument(e.id(),docs);}
-        entries.put(e.id(),new Entry(e.id(),e.filename(),e.text(),"READY",docs.size(),false,"",e.owner()));
+        entries.put(e.id(),state(e,"READY",docs.size(),""));
     }
     private void save(Entry e)throws IOException{
+        KnowledgeAssets.checked(root);KnowledgeAssets.checked(root.resolve(e.id()+".json"));
         Path temp=Files.createTempFile(root,"upload-",".tmp");
         try {json.writeValue(temp.toFile(),e);Files.move(temp,root.resolve(e.id()+".json"),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}finally{Files.deleteIfExists(temp);}
     }
     public synchronized void delete(String id)throws IOException{
         Entry e=detail(id);if(e.builtin())throw new IllegalArgumentException("内置文档不可删除");
         synchronized(store){
-            try{store.delete(chunkIds(e));Files.deleteIfExists(root.resolve(e.id()+".json"));}
+            try{store.delete(chunkIds(e));assets.delete(e.owner(),e.id());Files.deleteIfExists(root.resolve(e.id()+".json"));}
             catch(Exception failure){try{store.add(indexedChunks(e));}catch(Exception restore){if(restore!=failure)failure.addSuppressed(restore);}throw new IOException("删除索引失败",failure);}
             engine.removeDocument(id);entries.remove(id);
         }
@@ -142,7 +209,7 @@ public class KnowledgeDocuments {
         Entry e=detail(id);if(e.builtin())throw new IllegalArgumentException("内置文档随应用启动建立索引");
         synchronized(store){try {index(e);save(detail(id));return detail(id);}catch(Exception ex){
             if("READY".equals(e.state())){try{store.add(indexedChunks(e));}catch(Exception restore){if(restore!=ex)ex.addSuppressed(restore);}engine.upsertDocument(id,indexedChunks(e));entries.put(id,e);}
-            else{try{store.delete(chunkIds(e));}catch(Exception cleanup){if(cleanup!=ex)ex.addSuppressed(cleanup);}engine.removeDocument(id);entries.put(id,new Entry(e.id(),e.filename(),e.text(),"FAILED",0,false,"索引失败，请重试",e.owner()));}
+            else{try{store.delete(chunkIds(e));}catch(Exception cleanup){if(cleanup!=ex)ex.addSuppressed(cleanup);}cleanupAssets(e,ex);engine.removeDocument(id);entries.put(id,state(e,"FAILED",0,"索引失败，请重试"));}
             throw new IllegalStateException("索引失败",ex);
         }}
     }

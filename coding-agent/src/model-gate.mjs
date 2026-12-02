@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { codingRequestInputReservation } from './coding-images.mjs';
 const MAX_EVENT_CHARS=1024*1024, MAX_RESPONSE_BYTES=64*1024*1024;
 
 // Admission covers every HTTP model request, including pi compaction calls.
@@ -17,7 +18,7 @@ export class ModelGate {
     let parsed; try { parsed=JSON.parse(body); } catch { throw new Error('Model request body must be JSON for quota accounting'); }
     const maxTokens=Number(parsed.max_tokens ?? parsed.max_completion_tokens ?? 8192);
     if(!Number.isFinite(maxTokens)||maxTokens<=0||maxTokens>384000)throw new Error('Invalid model output token limit');
-    const reservedTokens=Buffer.byteLength(body,'utf8')+Math.ceil(maxTokens);
+    const reservedTokens=codingRequestInputReservation(body,parsed)+Math.ceil(maxTokens);
     if(this.budget)this.reservations.set(requestId,this.budget.reserve({identity:this.identity,kind,requestId,reservedTokens,maxCostMicros}));
     let parentApproved=false;
     try {

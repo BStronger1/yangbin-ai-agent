@@ -92,7 +92,7 @@ class HybridRetrievalEngineTest {
    samples.add((cpu.getCurrentThreadCpuTime()-before)/1e6/batchSize);
   }
   samples.sort(Double::compare);wall.sort(Double::compare);double p50=samples.get(19),p95=samples.get(37);
-  Path output=Path.of("F:/llm-workspace/intern/experiments/rag-hmmem/runs/phase1_benchmark_20261130/reranker-latency.json");java.nio.file.Files.createDirectories(output.getParent());
+  Path output=Path.of(System.getProperty("phase1.receipt.dir","F:/llm-workspace/intern/experiments/rag-hmmem/runs/phase1_benchmark_20261130")).resolve("reranker-latency.json");java.nio.file.Files.createDirectories(output.getParent());
   var receipt=new LinkedHashMap<String,Object>();receipt.put("metric","batch-mean current-thread CPU milliseconds per call");receipt.put("candidateCount",24);receipt.put("charactersPerCandidate",600);receipt.put("warmupIterations",300);receipt.put("batches",batches);receipt.put("batchSize",batchSize);receipt.put("observedCpuClockQuantumMs",15.625);receipt.put("p50Ms",p50);receipt.put("p95Ms",p95);receipt.put("maxMs",samples.getLast());receipt.put("wallP50Ms",wall.get(1999));receipt.put("wallP95Ms",wall.get(3799));receipt.put("wallMaxMs",wall.getLast());
   new ObjectMapper().writerWithDefaultPrettyPrinter().writeValue(output.toFile(),receipt);
   assertThat(p95).isLessThan(2.0);

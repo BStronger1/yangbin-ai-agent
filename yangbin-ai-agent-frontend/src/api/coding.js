@@ -3,6 +3,8 @@ const root = '/ai/coding'
 const data = request => request.then(response => response.data)
 export const codingApi = {
   capabilities: modelProfileId => data(api.get(`${root}/capabilities`, { params: modelProfileId ? { modelProfileId } : {} })),
+  uploadImage: file => { const form = new FormData(); form.append('file', file); return data(api.post(`${root}/images`, form)) },
+  imageUrl: id => `${api.defaults.baseURL}${root}/images/${encodeURIComponent(id)}/content`,
   projects: () => data(api.get(`${root}/projects`)),
   recovery: id => data(api.get(`${root}/projects/${encodeURIComponent(id)}/recovery`)),
   acceptRecovery: (id, token) => data(api.post(`${root}/projects/${encodeURIComponent(id)}/recovery/accept`, {token, acceptCurrentFiles:true})),

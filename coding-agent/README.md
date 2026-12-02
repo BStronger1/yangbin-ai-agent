@@ -53,7 +53,7 @@
 
 ## 每次模型请求的额度协议
 
-生产Java运行器强制启用额度门控。Node在实际HTTP请求（包括压缩）前发出 `model_request`，字段 `requestId`、`reservedTokens`；预留按完整请求UTF-8字节数加输出上限保守估计，不当作精确token数。Java将统一的 `app.governance.output-tokens`（默认4096）通过可信 `CODING_OUTPUT_TOKENS` 传入，并在普通及压缩请求的实际SDK调用处收紧输出上限；用户请求参数不能覆盖。Java需回复 `{"type":"model_permission","requestId":"…","approved":true}`，10秒无授权或拒绝则不发出HTTP。单独运行Node默认不启用门控，仅供本地协议测试。
+生产Java运行器强制启用额度门控。Node在实际HTTP请求（包括压缩）前发出 `model_request`，字段 `requestId`、`reservedTokens`；纯文本预留按完整请求UTF-8字节数加输出上限保守估计，不当作精确token数。Java将统一的 `app.governance.output-tokens`（默认4096）通过可信 `CODING_OUTPUT_TOKENS` 传入，并在普通及压缩请求的实际SDK调用处收紧输出上限；用户请求参数不能覆盖。Java需回复 `{"type":"model_permission","requestId":"…","approved":true}`，10秒无授权或拒绝则不发出HTTP。单独运行Node默认不启用门控，仅供本地协议测试。
 
 流式结束后 `model_usage` 带相同编号、`inputTokens`、`outputTokens`、`status`（SUCCEEDED/FAILED/UNKNOWN）。OpenAI读取真实usage字段，Anthropic输入包含已报告的缓存读取/写入；没有报告的用量为null，不拿SDK填充0推断免费。未收到终止标记就断流或取消时为未知；SDK在正常终止标记后关闭流仍为SUCCEEDED，即使供应商未报告用量。Java保守保留预留额度；费用需模型定价才能计算。pi模型注册中的零成本字段只满足SDK模型结构，不作为账单数据。
 
@@ -76,3 +76,15 @@
 Java 侧按账号/项目管理事实、偏好和约束，Node 每次模型请求前从可信项目路径重新加载有效版本，并以不可信上下文注入。编辑、归档、忘记在后续请求生效；没有新增模型写记忆工具或权限。词法混合检索默认至多 6 条、2048 字符与 UTF-8 字节，并受上下文窗口四分之一限制。详见 [长期记忆](../docs/LONG-TERM-MEMORY.md)。
 
 自动保存默认关闭，仅保存当前用户明确格式的记忆行，不从工具输出或压缩摘要推测事实。跨会话记忆和 M027 同会话 recall 分开；pi 上游持久会话/摘要不等于本项目新增的记忆生命周期。四组评测见 [协议与边界](../evaluation/memory-m029/README.md)；离线工程通过不能推出真实质量提升。
+
+
+## Coding screenshot and visual audit (MM-005)
+
+See [the screenshot and visual self-heal contract](../docs/CODING-VISUAL-SELFHEAL.md) for upload/account boundaries, the Java-to-Node attachment contract, and before/after evidence.
+
+- The managed-workspace read-only `ui_visual_check` tool emits `visual_check` and does not invalidate code-test verification. It accepts only safe relative HTML paths. Browser-local directory handles are not exposed to this server-side tool.
+- `static_dom_audit` is dependency-free. It checks viewport metadata, basic fixed-width CSS, missing local image sources, and inline classic-script syntax without executing scripts. It does not claim rendered geometry, external CSS, modules, or runtime JavaScript coverage.
+- `browser_dom_audit` is optional: provide locally installed `playwright`/`playwright-core` and Chrome/Chromium. `CHROME_EXECUTABLE_PATH` or the function's `browserExecutablePath` selects Chrome; `CODING_UI_VISUAL_BROWSER=off` or `browserExecutablePath:false` forces static checks. Nothing downloads a browser. Offline mode, CSP and request interception confine resources to safe workspace files; raw console text and screenshot bytes are not emitted.
+- Defaults are widths `[1440,390]`, at most four widths from 240 to 2560, a 1 MiB HTML file, and bounded parsing/resources/time. Counts sum viewport observations. Static syntax findings occupy `consoleErrors`; the engine and summary distinguish them from observed browser console errors.
+- Only explicit `visionSupported:true` forwards up to three normalized PNG/JPEG payloads of at most 512 KiB each to native OpenAI/Anthropic image blocks. Text models receive metadata/OCR, and the SDK strips historical images when switching to a text model. Local team children receive a four-field attachment whitelist; remote A2A never receives the image bytes.
+- Quota reservation keeps the previous UTF-8-byte rule for text and unknown structures. Validated native image-block base64 is replaced by a conservative 16K reservation per image, including history, so three valid attachments fit the existing root budget. This is not a vendor billing measurement.

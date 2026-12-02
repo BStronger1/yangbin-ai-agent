@@ -91,7 +91,7 @@ test('actual pi SDK + loopback model completes write/read/edit tool loop and res
   assert.equal(requests.length, 4);
   assert.equal((await fs.readdir(path.join(root,'operations','task-0'))).filter(f=>f.endsWith('.json')).length,2);
   assert.equal(events.filter(x => x.event?.type === 'approval_required').length, 2);
-  assert.deepEqual(requests[0].tools.map(x => x.function.name).sort(), ['edit', 'list', 'read', 'recall', 'write']);
+  assert.deepEqual(requests[0].tools.map(x => x.function.name).sort(), ['edit', 'list', 'read', 'recall', 'ui_visual_check', 'write']);
   assert.ok(requests[2].messages.some(x => x.role === 'tool' && x.content.includes('hello pi')));
   await turn('What did you just do?');
   assert.ok(requests.at(-1).messages.some(x => x.role === 'user' && JSON.stringify(x.content).includes('Create hello.txt')));

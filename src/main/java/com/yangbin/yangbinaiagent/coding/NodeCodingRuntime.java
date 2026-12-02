@@ -114,7 +114,7 @@ public class NodeCodingRuntime implements CodingRuntime {
                 while((line=readBoundedLine(reader,2_000_000))!=null){
                     Map<String,Object> item=json.readValue(line,new TypeReference<>(){});
                     if("ready".equals(item.get("type"))&&!started){
-                        var start=new LinkedHashMap<String,Object>();start.put("id",request.sessionId());start.put("type","start");start.put("sessionId",request.sessionId());start.put("workspace",request.workspace().toString());start.put("sessionDir",request.sessionDir().toString());start.put("prompt",request.prompt());start.put("approvalMode",request.approvalMode());start.put("allowShell",request.allowShell());if(request.execution()!=null)start.put("execution",request.execution());if(request.memoryFile()!=null)start.put("memoryFile",request.memoryFile().toString());
+                        var start=new LinkedHashMap<String,Object>();start.put("id",request.sessionId());start.put("type","start");start.put("sessionId",request.sessionId());start.put("workspace",request.workspace().toString());start.put("sessionDir",request.sessionDir().toString());start.put("prompt",request.prompt());start.put("approvalMode",request.approvalMode());start.put("allowShell",request.allowShell());addVision(start,request,activeProvider,activeModel);if(request.execution()!=null)start.put("execution",request.execution());if(request.memoryFile()!=null)start.put("memoryFile",request.memoryFile().toString());
                         synchronized(writer){writer.write(json.writeValueAsString(start));writer.newLine();writer.flush();}started=true;
                     }else if("event".equals(item.get("type"))&&item.get("event") instanceof Map<?,?> raw){
                         @SuppressWarnings("unchecked") Map<String,Object> event=(Map<String,Object>)raw;
@@ -128,6 +128,15 @@ public class NodeCodingRuntime implements CodingRuntime {
                 if(!completed)throw new IOException("Coding runtime interrupted");
             }finally{commandWriter.interrupt();}
         }finally{timer.shutdownNow();kill(process);if(!process.waitFor(10,TimeUnit.SECONDS))throw new IOException("Coding worker termination not confirmed");}
+    }
+    static void addVision(Map<String,Object> start,Request request,String provider,String model){
+        var vision=request.vision();if(vision==null||vision.images().isEmpty())return;
+        boolean supported=request.model()!=null&&request.model().visionSupported()!=null?request.model().visionSupported():com.yangbin.yangbinaiagent.models.ModelReasoning.visionSupported(provider,model);
+        supported=supported&&vision.visionSupported();
+        start.put("visionSupported",supported);start.put("images",vision.images());
+        start.put("imageContext",vision.imageContext());
+        // Defense in depth: never send image payloads to a text-only selected model.
+        if(supported)start.put("imagePayloads",vision.imagePayloads());
     }
     /** Stop before allocating an unbounded child-process line. Reader buffering stays bounded too. */
     static String readBoundedLine(Reader reader,int limit)throws IOException {

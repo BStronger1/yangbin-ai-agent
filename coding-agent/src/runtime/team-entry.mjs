@@ -14,7 +14,7 @@ export async function runTeamEntry(input,options,env,runSingleAgent){
  await fs.mkdir(sessionDir,{recursive:true});
  const ledger=new BudgetLedger({maxRequests:Math.min(60,input.execution?.limits?.maxRequests||60),maxTokens:Math.min(1000000,input.execution?.limits?.maxTokens||1000000),journal:path.join(sessionDir,`budget-${identity.taskId}.jsonl`)});
  const store=new TaskStore({emit});
- const local=createLocalExecutor({runAgent:runSingleAgent,env,approve:null,approvalMode:input.approvalMode||'on-risk',onGate,onTools,budgetManagedByRunAgent:true,onEvent:(event,child)=>{
+ const local=createLocalExecutor({runAgent:runSingleAgent,env,visionInput:{images:input.images,imagePayloads:input.imagePayloads,imageContext:input.imageContext,visionSupported:input.visionSupported},approve:null,approvalMode:input.approvalMode||'on-risk',onGate,onTools,budgetManagedByRunAgent:true,onEvent:(event,child)=>{
   if(['model_request','model_usage','approval_required','approval_resolved'].includes(event.type))emit({...event,childTaskId:child.taskId,agentId:child.agentId});
  }});
  const registry=await loadRemoteRegistry({file:env.CODING_A2A_CONFIG,workspace,identity,emit,onGate,onTools});

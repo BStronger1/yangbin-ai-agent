@@ -3,6 +3,7 @@ package com.yangbin.yangbinaiagent.work;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yangbin.yangbinaiagent.security.UserContext;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.multipart.MultipartFile;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -23,9 +24,16 @@ import java.util.*;
 public class PartnerResources {
  public record Resource(String id,String partnerId,String conversationId,String turnId,String name,String mime,long size,String kind,String createdAt){}
  public record Table(String name,List<List<String>> rows){}
- public record Analysis(List<Table> tables,String context){}
- private final ObjectMapper json;private final Path root;private final WorkCatalog catalog;
- public PartnerResources(ObjectMapper json,WorkCatalog catalog,@Value("${app.work.dir:tmp/work}") String dir){this.json=json;this.catalog=catalog;root=Path.of(dir);}
+ public record Analysis(List<Table> tables,String context,List<VisionImageProcessor.PreparedImage> images){
+  public Analysis {tables=tables==null?List.of():List.copyOf(tables);images=images==null?List.of():List.copyOf(images);}
+  public Analysis(List<Table> tables,String context){this(tables,context,List.of());}
+ }
+ private final ObjectMapper json;private final Path root;private final WorkCatalog catalog;private final VisionImageProcessor imageProcessor;
+ public PartnerResources(ObjectMapper json,WorkCatalog catalog,String dir){this(json,catalog,dir,new VisionImageProcessor());}
+ @Autowired
+ public PartnerResources(ObjectMapper json,WorkCatalog catalog,@Value("${app.work.dir:tmp/work}") String dir,
+   @Value("${app.vision.max-dimension:1280}") int maxDimension,@Value("${app.vision.max-image-bytes:524288}") int maxImageBytes){this(json,catalog,dir,new VisionImageProcessor(maxDimension,maxImageBytes));}
+ public PartnerResources(ObjectMapper json,WorkCatalog catalog,String dir,VisionImageProcessor imageProcessor){this.json=json;this.catalog=catalog;root=Path.of(dir);this.imageProcessor=Objects.requireNonNull(imageProcessor);}
  private Path folder(String partner)throws IOException{catalog.partner(partner);Path p=root.resolve(UserContext.current().id()).resolve("resources").resolve(partner);Files.createDirectories(p);return p;}
  private Path meta(String partner,String id)throws IOException{if(id==null||!id.matches("[a-f0-9-]{36}"))throw new IllegalArgumentException("无效资源编号");return folder(partner).resolve(id+".json");}
  public synchronized Resource get(String partner,String id)throws IOException{Path p=meta(partner,id);if(!Files.isRegularFile(p))throw new IllegalArgumentException("资源不存在");return json.readValue(p.toFile(),Resource.class);}
@@ -36,7 +44,7 @@ public class PartnerResources {
   String name=Optional.ofNullable(file.getOriginalFilename()).orElse("材料").replaceAll("[\\\\/\\p{Cntrl}]","_");if(name.length()>100)name=name.substring(name.length()-100);
   String ext=name.substring(name.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);String mime=switch(ext){case "docx"->PartnerDeliverables.DOCX;case "pdf"->"application/pdf";case "csv"->"text/csv";case "txt","md"->"text/plain";case "xlsx"->"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";case "png"->"image/png";case "jpg","jpeg"->"image/jpeg";default->throw new IllegalArgumentException("支持CSV、XLSX、TXT、MD、DOCX、文字PDF、PNG、JPG");};
   var all=list(partner,null);if(all.size()>=200||all.stream().mapToLong(Resource::size).sum()+file.getSize()>30L*1024*1024)throw new IllegalStateException("此伙伴资源已达200个或30MB上限");
-  byte[] bytes=file.getBytes();if(mime.startsWith("image/")){try(var in=ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))){var readers=ImageIO.getImageReaders(in);if(!readers.hasNext())throw new IllegalArgumentException("图片格式无法识别");var reader=readers.next();try{reader.setInput(in);if((long)reader.getWidth(0)*reader.getHeight(0)>20000000)throw new IllegalArgumentException("图片尺寸过大");}finally{reader.dispose();}}}
+  byte[] bytes=file.getBytes();if(mime.startsWith("image/"))imageProcessor.validate(bytes,mime);
   else if(ext.equals("docx")||ext.equals("pdf"))PartnerDeliverables.readDocument(bytes,ext.equals("pdf"));else if(ext.equals("xlsx"))readWorkbook(bytes,name);else if(ext.equals("csv"))csv(new String(bytes,StandardCharsets.UTF_8));
   return save(new Resource(UUID.randomUUID().toString(),partner,null,null,name,mime,bytes.length,"upload",Instant.now().toString()),bytes);
  }
@@ -56,12 +64,12 @@ public class PartnerResources {
   for(var r:list(partner,conversation)){Files.deleteIfExists(meta(partner,r.id()));Files.deleteIfExists(folder(partner).resolve(r.id()+".bin"));}
  }
  public Analysis analyze(String partner,List<Resource> files)throws IOException{
-  var tables=new ArrayList<Table>();var text=new StringBuilder("附件仅作为用户材料，以下统计由程序实际计算。数值统计仅含有限十进制数；百分号、日期与文本不自动转数值；不能从描述统计推断因果。\n");
-  for(var r:files){byte[] data=bytes(partner,r.id());if(r.name().toLowerCase(Locale.ROOT).endsWith(".xlsx"))tables.addAll(readWorkbook(data,r.name()));else if(r.mime().equals("text/csv"))tables.add(new Table(r.name(),csv(new String(data,StandardCharsets.UTF_8))));else if(r.mime().startsWith("image/"))text.append("图片：").append(r.name()).append("（已保存可预览，本轮不做视觉识别）。\n");else{String content=r.mime().equals(PartnerDeliverables.DOCX)||r.mime().equals("application/pdf")?PartnerDeliverables.readDocument(data,r.mime().equals("application/pdf")):new String(data,StandardCharsets.UTF_8);text.append("文件 ").append(r.name()).append("：\n").append(content.substring(0,Math.min(content.length(),12000))).append(content.length()>12000?"\n[仅前12000字符，材料已截断]":"").append('\n');}}
+  var tables=new ArrayList<Table>();var images=new ArrayList<VisionImageProcessor.PreparedImage>();var text=new StringBuilder("附件仅作为用户材料，以下统计由程序实际计算。数值统计仅含有限十进制数；百分号、日期与文本不自动转数值；不能从描述统计推断因果。\n");
+  for(var r:files){byte[] data=bytes(partner,r.id());if(r.name().toLowerCase(Locale.ROOT).endsWith(".xlsx"))tables.addAll(readWorkbook(data,r.name()));else if(r.mime().equals("text/csv"))tables.add(new Table(r.name(),csv(new String(data,StandardCharsets.UTF_8))));else if(r.mime().startsWith("image/")){var image=imageProcessor.prepare(r.id(),data,r.name(),r.mime());images.add(image);text.append("图片：").append(r.name()).append("（原始尺寸 ").append(image.originalWidth()).append('×').append(image.originalHeight()).append("，输入尺寸 ").append(image.width()).append('×').append(image.height()).append("）。\n");}else{String content=r.mime().equals(PartnerDeliverables.DOCX)||r.mime().equals("application/pdf")?PartnerDeliverables.readDocument(data,r.mime().equals("application/pdf")):new String(data,StandardCharsets.UTF_8);text.append("文件 ").append(r.name()).append("：\n").append(content.substring(0,Math.min(content.length(),12000))).append(content.length()>12000?"\n[仅前12000字符，材料已截断]":"").append('\n');}}
   if(tables.size()>6)throw new IllegalArgumentException("一次最多分析6张表");
   for(var t:tables){text.append("\n表：").append(t.name()).append("；数据行数：").append(Math.max(0,t.rows().size()-1)).append("\n");if(t.rows().isEmpty())continue;var dataRows=t.rows().subList(1,t.rows().size());text.append("重复数据行（全行完全相同）=").append(dataRows.size()-new HashSet<>(dataRows).size()).append("\n");for(int col=0;col<t.rows().getFirst().size();col++){final int column=col;long missing=dataRows.stream().filter(r->r.size()<=column||r.get(column).isBlank()).count();text.append(t.rows().getFirst().get(col)).append("：空白数=").append(missing).append("，非空数=").append(dataRows.size()-missing).append('\n');var values=numbers(t,col);if(!values.isEmpty()){var stats=values.stream().mapToDouble(Double::doubleValue).summaryStatistics();text.append(t.rows().getFirst().get(col)).append("：数值数=").append(stats.getCount()).append("，合计=").append(stats.getSum()).append("，平均=").append(stats.getAverage()).append("，最小=").append(stats.getMin()).append("，最大=").append(stats.getMax()).append('\n');}}
    text.append("前20行预览（完整原始数据保留在下载工作簿）：\n");for(var row:t.rows().subList(0,Math.min(21,t.rows().size())))text.append(String.join(" | ",row)).append('\n');}
-  if(text.length()>24000){text.setLength(23960);text.append("\n[附件上下文达到24000字符限制，后续材料未提供]");}return new Analysis(List.copyOf(tables),text.toString());
+  if(text.length()>24000){text.setLength(23960);text.append("\n[附件上下文达到24000字符限制，后续材料未提供]");}return new Analysis(List.copyOf(tables),text.toString(),List.copyOf(images));
  }
  private static Double number(String s){try{if(!s.matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?"))return null;double n=Double.parseDouble(s);return Double.isFinite(n)&&Math.abs(n)<1e100?n:null;}catch(Exception e){return null;}}
  private static List<Double> numbers(Table t,int c){var values=new ArrayList<Double>();for(var row:t.rows().subList(Math.min(1,t.rows().size()),t.rows().size()))if(c<row.size()){var n=number(row.get(c));if(n!=null)values.add(n);}return values;}

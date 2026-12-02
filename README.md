@@ -137,6 +137,23 @@ flowchart TB
 | MCP（可选） | 独立 MCP 服务接入、工具查看与测试 | `/mcp`；[MCP 服务](yangbin-image-search-mcp-server) | 仅开放已注册工具，不宣称任意插件自动接入 |
 | 文件与演示产物 | 既有 PDF、Excel、PNG、演示文稿生成及预览下载入口 | `/presentation`；[work](src/main/java/com/yangbin/yangbinaiagent/work) | 内置产物能力与独立 NarrativePPT 接入分开；后者需单独部署 |
 
+### 多模态能力与视觉自愈（v0.5.0，默认安全关闭可选边车）
+
+- **原生视觉通路（MM-001）**：打通 OpenAI / Anthropic 双协议多模态消息与护栏（EXIF 方向校正、重绘去除全部 EXIF/GPS 元数据、`1280px / 512KB` 预算缩图、确定性视觉 Token 估算），自动按模型能力分流 `native_vision / ocr_fallback / preview_only`，支持剪贴板贴图与脱敏 Trace 记录。
+- **多模态知识库（MM-002）**：支持不超过 1 MB 的 `.md`、`.txt`、`.pdf`、`.png`、`.jpg` 和 `.jpeg`。正文沿用原路径；PDF 先经 iText 提取，某页不足 40 个非空白字符时尝试已配置的解析边车，也可配置解析所有 PDF；边车失败且仍有正文时保留 `itext_fallback`，无可索引内容的扫描件明确报错。表格和图表保留原子块、图题与页码；`/ai/rag/search` 支持 `modality=all/text/table/figure/ocr_page`；预览图按账号经 `/ai/knowledge/{id}/assets/{assetId}` 鉴权读取；数值引用核验可拦截来源未包含的百分比、小数、金额与单位数值。
+- **多模态级联路由（MM-003）**：在独立端点与策略开关（默认 `multimodalEnabled=false`）下支持 `OCR → Local VLM → Cloud VLM` 三档路由与治理面板统计、前端一键换更强视觉模型重试。
+- **Coding Agent 视觉自愈闭环（MM-005）**：支持在 Coding 工作区上传或粘贴报错/设计截图入参，并提供桌面（`1440×900`）+ 移动（`390×844`）双视口无头浏览器 DOM/控制台/网络/横向溢出检测工具 `ui_visual_check`；详见 [Coding 视觉自愈说明](docs/CODING-VISUAL-SELFHEAL.md)。
+
+新增多模态知识库解析边车配置默认关闭，不会主动连接外部服务：
+
+```properties
+app.rag.multimodal-parser-url=
+app.rag.multimodal-parser-timeout-ms=15000
+app.rag.multimodal-parse-all-pdf=false
+```
+
+启用本地边车时 URL 应为完整端点（例如 `http://127.0.0.1:8766/v1/parse-document`），HTTP 契约为 `{filename,mime,content_base64}` → `{parseMode,pageCount,blocks,assets}`，响应上限 4 MB，禁重定向和重试，沿用管理员端点/DNS 策略。
+
 ## 技术选型
 
 版本依据仓库中的 [pom.xml](pom.xml)、[前端依赖](yangbin-ai-agent-frontend/package.json)和 [Coding 依赖](coding-agent/package.json)，表示当前实现基线，不表示推荐的最新版本。

@@ -1,5 +1,7 @@
 [
   "tools.mjs",
+  "workspace-path.mjs",
+  "ui-visual-check.mjs",
   "file-operations.mjs",
   "local-runner.mjs",
   "sandbox.mjs",

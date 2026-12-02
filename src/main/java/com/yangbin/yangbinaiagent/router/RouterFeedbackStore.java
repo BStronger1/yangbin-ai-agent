@@ -21,10 +21,11 @@ public class RouterFeedbackStore {
             validate(requestId, traceId, originalTier, requestedTier, intent, budgetMode, reason);
         }
     }
-    private static final Set<String> TIERS = Set.of("local", "flash", "pro", "abstain");
+    private static final Set<String> TIERS = Set.of("local", "flash", "pro", "abstain", "mm_ocr_text", "mm_local_vlm", "mm_cloud_vlm");
     private static final Set<String> INTENTS = Set.of("coding_debug_repair", "general_chat_qa", "knowledge_rag_query",
             "local_file_workspace_op", "memory_manage_recall", "out_of_scope_or_unsafe", "task_plan_clarify",
-            "tool_mcp_a2a_orchestration", "writing_blog_edit", "unknown");
+            "tool_mcp_a2a_orchestration", "writing_blog_edit", "unknown", "ocr_text_screenshot", "single_chart_ui",
+            "multi_image_complex", "visual_code_debug");
     private static final int MAX_ENTRIES = 500, MAX_FILE_BYTES = 512_000;
     private final ObjectMapper json;
     private final Path root;

@@ -25,32 +25,37 @@ public class ModelProfileService {
         new Provider("deepseek","DeepSeek","openai-completions","https://api.deepseek.com",List.of("deepseek-flash","deepseek-v4-pro")),
         new Provider("kimi","Kimi / Moonshot","openai-completions","https://api.moonshot.ai/v1",List.of("kimi-k3","kimi-k2.7-code-highspeed","kimi-k2.6")),
         new Provider("openai-compatible","OpenAI 兼容服务","openai-completions","",List.of()));
-    public record Profile(String id,String name,String provider,String baseUrl,String model,boolean hasKey,String connectionId,List<String> reasoningEfforts,boolean codingSupported,String codingUnavailableReason){
-        public Profile(String id,String name,String provider,String baseUrl,String model,boolean hasKey){this(id,name,provider,baseUrl,model,hasKey,null,ModelReasoning.supported(provider,model,null),ModelReasoning.codingSupported(provider,model),ModelReasoning.codingSupported(provider,model)?null:"当前接口不支持该模型的 Coding 工具调用");}
+    public record Profile(String id,String name,String provider,String baseUrl,String model,boolean hasKey,String connectionId,List<String> reasoningEfforts,boolean codingSupported,String codingUnavailableReason,boolean visionSupported){
+        public Profile(String id,String name,String provider,String baseUrl,String model,boolean hasKey,String connectionId,List<String> reasoningEfforts,boolean codingSupported,String codingUnavailableReason){this(id,name,provider,baseUrl,model,hasKey,connectionId,reasoningEfforts,codingSupported,codingUnavailableReason,ModelReasoning.visionSupported(provider,model));}
+        public Profile(String id,String name,String provider,String baseUrl,String model,boolean hasKey){this(id,name,provider,baseUrl,model,hasKey,null,ModelReasoning.supported(provider,model,null),ModelReasoning.codingSupported(provider,model),ModelReasoning.codingSupported(provider,model)?null:"当前接口不支持该模型的 Coding 工具调用",ModelReasoning.visionSupported(provider,model));}
     }
     public record Connection(String id,String name,String provider,String baseUrl,boolean hasKey){}
     public record ConnectionInput(String name,String provider,String baseUrl,String apiKey){@Override public String toString(){return "ModelConnectionInput[credentials=REDACTED]";}}
     public record Input(String name,String provider,String baseUrl,String model,String apiKey,String connectionId){public Input(String name,String provider,String baseUrl,String model,String apiKey){this(name,provider,baseUrl,model,apiKey,null);}@Override public String toString(){return "ModelProfileInput[credentials=REDACTED]";}}
-    public record Catalog(List<Profile> profiles,String defaultModelId,List<Provider> providers,List<Profile> allProfiles,List<Connection> connections,boolean systemEnabled){
-        public Catalog(List<Profile> profiles,String defaultModelId,List<Provider> providers){this(profiles,defaultModelId,providers,profiles,List.of(),true);}
+    public record Catalog(List<Profile> profiles,String defaultModelId,List<Provider> providers,List<Profile> allProfiles,List<Connection> connections,boolean systemEnabled,boolean systemVisionSupported){
+        public Catalog(List<Profile> profiles,String defaultModelId,List<Provider> providers,List<Profile> allProfiles,List<Connection> connections,boolean systemEnabled){this(profiles,defaultModelId,providers,allProfiles,connections,systemEnabled,false);}
+        public Catalog(List<Profile> profiles,String defaultModelId,List<Provider> providers){this(profiles,defaultModelId,providers,profiles,List.of(),true,false);}
     }
     public record Snapshot(String profileId,String name,String provider,String baseUrl,String model,String api,String reasoningEffort){
         public Snapshot(String profileId,String name,String provider,String baseUrl,String model,String api){this(profileId,name,provider,baseUrl,model,api,null);}
     }
     /** Never serialize or stringify a resolved credential into history, traces or exceptions. */
     public static final class Resolved {
-        private final Snapshot snapshot;private final String apiKey;private final boolean allowPrivate;
-        public Resolved(Snapshot snapshot,String apiKey,boolean allowPrivate){this.snapshot=snapshot;this.apiKey=apiKey;this.allowPrivate=allowPrivate;}
+        private final Snapshot snapshot;private final String apiKey;private final boolean allowPrivate;private final Boolean visionSupported;
+        public Resolved(Snapshot snapshot,String apiKey,boolean allowPrivate){this(snapshot,apiKey,allowPrivate,null);}
+        public Resolved(Snapshot snapshot,String apiKey,boolean allowPrivate,Boolean visionSupported){this.snapshot=snapshot;this.apiKey=apiKey;this.allowPrivate=allowPrivate;this.visionSupported=visionSupported;}
         public Snapshot snapshot(){return snapshot;}
         @JsonIgnore public String apiKey(){return apiKey;}
         @JsonIgnore public boolean allowPrivate(){return allowPrivate;}
+        @JsonIgnore public Boolean visionSupported(){return visionSupported;}
         @Override public String toString(){return "ResolvedModel["+snapshot.profileId()+", credentials=REDACTED]";}
     }
-    public static class Stored {public String id,name,provider,baseUrl,model,ciphertext,connectionId;public List<String> reasoningEfforts;public boolean discovered,unavailable;public Stored(){}}
+    public static class Stored {public String id,name,provider,baseUrl,model,ciphertext,connectionId;public List<String> reasoningEfforts;public Boolean visionSupported;public boolean discovered,unavailable;public Stored(){}}
     public static class StoredConnection {public String id,name,provider,baseUrl,ciphertext;}
     public static class Store {public String defaultModelId=SYSTEM;public List<Stored> profiles=new ArrayList<>();public List<StoredConnection> connections=new ArrayList<>();public List<String> enabledModelIds;}
     private static final int MAX_MODELS=1000,MAX_CONNECTIONS=20;
     private final java.util.concurrent.Semaphore discoveries=new java.util.concurrent.Semaphore(4);
+    @Value("${app.vision.system-model-supported:false}") private boolean systemVisionSupported;
     private final ObjectMapper json;private final Path root;private final byte[] master;private final SecureRandom random=new SecureRandom();
     public ModelProfileService(ObjectMapper json,@Value("${app.models.dir:tmp/model-profiles}") String directory,@Value("${app.models.master-key:${MODEL_PROFILE_MASTER_KEY:}}") String supplied)throws IOException {
         this.json=json;this.root=Path.of(directory).toAbsolutePath().normalize();privateDirectory(root);
@@ -61,7 +66,7 @@ public class ModelProfileService {
     public synchronized Catalog catalog()throws IOException {return catalog(read());}
     private Catalog catalog(Store s){
         List<Profile> all=s.profiles.stream().filter(p->available(s,p)).map(p->publicProfile(s,p)).toList();
-        return new Catalog(all.stream().filter(p->enabled(s,p.id())).toList(),s.defaultModelId,PROVIDERS,all,s.connections.stream().map(this::publicConnection).toList(),enabled(s,SYSTEM));
+        return new Catalog(all.stream().filter(p->enabled(s,p.id())).toList(),s.defaultModelId,PROVIDERS,all,s.connections.stream().map(this::publicConnection).toList(),enabled(s,SYSTEM),systemVisionSupported);
     }
     public synchronized Profile create(Input input)throws IOException {Store s=read();if(s.profiles.size()>=MAX_MODELS)throw new IllegalStateException("模型配置数量已达上限");Stored p=validated(s,UUID.randomUUID().toString(),input,null);s.profiles.add(p);save(s);return publicProfile(s,p);}
     public synchronized Profile update(String id,Input input)throws IOException {Store s=read();Stored old=find(s,id);Stored p=validated(s,id,input,old);s.profiles.set(s.profiles.indexOf(old),p);save(s);return publicProfile(s,p);}
@@ -79,7 +84,7 @@ public class ModelProfileService {
         if(SYSTEM.equals(selected)){ModelReasoning.validate(effort,List.of());return null;}
         Stored p=find(s,selected);String actualEffort=ModelReasoning.validate(effort,efforts(p));boolean privateAllowed=UserContext.current().admin();
         StoredConnection c=p.connectionId==null?null:connection(s,p.connectionId);String url=ModelEndpointPolicy.normalize(c==null?p.baseUrl:c.baseUrl,privateAllowed);
-        return new Resolved(new Snapshot(p.id,p.name,p.provider,url,p.model,provider(p.provider).api(),actualEffort),c==null?decrypt(p.id,p.ciphertext):decrypt(c.id,c.ciphertext),privateAllowed);
+        return new Resolved(new Snapshot(p.id,p.name,p.provider,url,p.model,provider(p.provider).api(),actualEffort),c==null?decrypt(p.id,p.ciphertext):decrypt(c.id,c.ciphertext),privateAllowed,p.visionSupported);
     }
     public synchronized Catalog createConnection(ConnectionInput input)throws IOException {
         Store s=read();if(s.connections.size()>=MAX_CONNECTIONS)throw new IllegalStateException("最多保存20个服务连接");
@@ -87,7 +92,7 @@ public class ModelProfileService {
     }
     public synchronized Catalog updateConnection(String id,ConnectionInput input)throws IOException {
         Store s=read();StoredConnection old=connection(s,id),updated=validatedConnection(id,input,old);s.connections.set(s.connections.indexOf(old),updated);
-        for(Stored p:s.profiles)if(id.equals(p.connectionId)){boolean changed=!Objects.equals(p.provider,updated.provider)||!Objects.equals(p.baseUrl,updated.baseUrl);p.provider=updated.provider;p.baseUrl=updated.baseUrl;if(changed)p.reasoningEfforts=null;}
+        for(Stored p:s.profiles)if(id.equals(p.connectionId)){boolean changed=!Objects.equals(p.provider,updated.provider)||!Objects.equals(p.baseUrl,updated.baseUrl);p.provider=updated.provider;p.baseUrl=updated.baseUrl;if(changed){p.reasoningEfforts=null;p.visionSupported=null;}}
         save(s);return catalog(s);
     }
     public synchronized Catalog deleteConnection(String id)throws IOException {
@@ -106,7 +111,7 @@ public class ModelProfileService {
                 for(Stored p:s.profiles)if(id.equals(p.connectionId)&&p.discovered)p.unavailable=true;
                 for(var item:discovered){Stored p=s.profiles.stream().filter(x->id.equals(x.connectionId)&&item.id().equals(x.model)).findFirst().orElse(null);
                     if(p==null){if(s.profiles.size()>=MAX_MODELS)throw new IllegalArgumentException("模型列表超过保存上限");p=new Stored();p.id=UUID.randomUUID().toString();p.connectionId=id;p.model=item.id();p.name=item.name();s.profiles.add(p);}
-                    p.provider=c.provider;p.baseUrl=c.baseUrl;p.reasoningEfforts=item.reasoningEfforts();p.discovered=true;p.unavailable=false;
+                    p.provider=c.provider;p.baseUrl=c.baseUrl;p.reasoningEfforts=item.reasoningEfforts();p.visionSupported=item.visionSupported();p.discovered=true;p.unavailable=false;
                 }s.enabledModelIds.removeIf(selected->!SYSTEM.equals(selected)&&s.profiles.stream().noneMatch(p->p.id.equals(selected)&&available(s,p)));repairDefault(s);save(s);return catalog(s);
             }
         }finally{discoveries.release();}
@@ -128,7 +133,7 @@ public class ModelProfileService {
     private Stored validated(Store s,String id,Input input,Stored previous) {
         if(input!=null&&input.connectionId()!=null&&!input.connectionId().isBlank()){
             StoredConnection c=connection(s,input.connectionId());Stored p=new Stored();p.id=id;p.name=bounded(input.name(),80,"请输入模型名称");p.model=bounded(input.model(),200,"请输入模型ID");p.connectionId=c.id;p.provider=c.provider;p.baseUrl=c.baseUrl;
-            if(previous!=null&&Objects.equals(previous.connectionId,p.connectionId)&&Objects.equals(previous.model,p.model))p.reasoningEfforts=previous.reasoningEfforts;return p;
+            if(previous!=null&&Objects.equals(previous.connectionId,p.connectionId)&&Objects.equals(previous.model,p.model)){p.reasoningEfforts=previous.reasoningEfforts;p.visionSupported=previous.visionSupported;}return p;
         }
         if(previous!=null&&previous.connectionId!=null)throw new IllegalArgumentException("请使用模型所属服务连接进行修改");
         if(input==null)throw new IllegalArgumentException("缺少模型配置");Provider provider=provider(input.provider());
@@ -139,7 +144,7 @@ public class ModelProfileService {
     }
     private static String bounded(String value,int max,String error){if(value==null||value.isBlank()||value.length()>max||value.chars().anyMatch(c->c<32||c==127))throw new IllegalArgumentException(error);return value.strip();}
     private static Provider provider(String id){return PROVIDERS.stream().filter(p->p.id().equals(id)).findFirst().orElseThrow(()->new IllegalArgumentException("不支持的模型厂商"));}
-    private Profile publicProfile(Store s,Stored p){return new Profile(p.id,p.name,p.provider,p.baseUrl,p.model,p.connectionId!=null?connection(s,p.connectionId).ciphertext!=null:p.ciphertext!=null&&!p.ciphertext.isBlank(),p.connectionId,efforts(p),ModelReasoning.codingSupported(p.provider,p.model),ModelReasoning.codingSupported(p.provider,p.model)?null:"当前接口不支持该模型的 Coding 工具调用");}
+    private Profile publicProfile(Store s,Stored p){return new Profile(p.id,p.name,p.provider,p.baseUrl,p.model,p.connectionId!=null?connection(s,p.connectionId).ciphertext!=null:p.ciphertext!=null&&!p.ciphertext.isBlank(),p.connectionId,efforts(p),ModelReasoning.codingSupported(p.provider,p.model),ModelReasoning.codingSupported(p.provider,p.model)?null:"当前接口不支持该模型的 Coding 工具调用",p.visionSupported==null?ModelReasoning.visionSupported(p.provider,p.model):p.visionSupported);}
     private static Stored find(Store s,String id){if(id==null||!id.matches("[a-f0-9-]{36}"))throw new IllegalArgumentException("模型配置不存在");return s.profiles.stream().filter(p->p.id.equals(id)).findFirst().orElseThrow(()->new IllegalArgumentException("模型配置不存在"));}
     private Path file()throws IOException {Path owner=root.resolve(UserContext.current().id());privateDirectory(owner);return owner.resolve("profiles.json");}
     private Store read()throws IOException {Path file=file();if(Files.isSymbolicLink(file))throw new IOException("Invalid model profile store");return Files.isRegularFile(file)?json.readValue(file.toFile(),Store.class):new Store();}

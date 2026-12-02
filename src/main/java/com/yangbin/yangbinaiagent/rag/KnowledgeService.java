@@ -35,19 +35,29 @@ public class KnowledgeService {
         catch(RuntimeException failure){recordRetrieval(owner,"DENSE_ONLY",started,0,"FAILED");throw failure;}
     }
     private List<Document> dense(String query,String owner,int topK){
-        var found=store.similaritySearch(SearchRequest.builder().query(query).topK(topK).similarityThreshold(0.25).filterExpression("owner == 'public' || owner == '"+owner+"'").build());
+        return dense(query,owner,topK,"all");
+    }
+    private List<Document> dense(String query,String owner,int topK,String modality){
+        String filter="owner == 'public' || owner == '"+owner+"'";
+        // Missing modality metadata denotes a legacy text chunk, so text filtering happens locally.
+        if(!"all".equals(modality)&&!"text".equals(modality))filter="("+filter+") && modality == '"+modality+"'";
+        var found=store.similaritySearch(SearchRequest.builder().query(query).topK("text".equals(modality)?Math.max(topK,100):topK).similarityThreshold(0.25).filterExpression(filter).build());
         return found==null?List.of():found.stream().filter(d->"public".equals(d.getMetadata().get("owner"))||owner.equals(d.getMetadata().get("owner"))).toList();
     }
     public List<HybridRetrievalEngine.SearchHit> searchDetailed(String query,String owner,int topK,HybridRetrievalEngine.Mode mode){
+        return searchDetailed(query,owner,topK,mode,"all");
+    }
+    public List<HybridRetrievalEngine.SearchHit> searchDetailed(String query,String owner,int topK,HybridRetrievalEngine.Mode mode,String modalityFilter){
         validate(query,owner);if(topK<1||topK>100)throw new IllegalArgumentException("topK must be 1-100");
+        String modality=HybridRetrievalEngine.normalizeModalityFilter(modalityFilter);
         long started=System.nanoTime();
         String selectedMode="DENSE_ONLY";
         try {
         synchronized(store){
             boolean indexed=engine!=null&&engine.hasIndexedChunks();var selected=indexed?Objects.requireNonNull(mode):HybridRetrievalEngine.Mode.DENSE_ONLY;
             selectedMode=selected.name();
-            List<Document> candidates=List.of();if(selected!=HybridRetrievalEngine.Mode.BM25_ONLY){try{candidates=dense(query,owner,selected==HybridRetrievalEngine.Mode.DENSE_ONLY?topK:12);}catch(RuntimeException failure){if(selected==HybridRetrievalEngine.Mode.DENSE_ONLY)throw failure;}}
-            var result=(indexed?engine:new HybridRetrievalEngine()).search(query,owner,topK,selected,candidates);
+            List<Document> candidates=List.of();if(selected!=HybridRetrievalEngine.Mode.BM25_ONLY){try{candidates=dense(query,owner,selected==HybridRetrievalEngine.Mode.DENSE_ONLY?topK:12,modality);}catch(RuntimeException failure){if(selected==HybridRetrievalEngine.Mode.DENSE_ONLY)throw failure;}}
+            var result=(indexed?engine:new HybridRetrievalEngine()).search(query,owner,topK,selected,candidates,modality);
             recordRetrieval(owner,selectedMode,started,result.size(),"SUCCEEDED");return result;
         }
         }catch(RuntimeException failure){recordRetrieval(owner,selectedMode,started,0,"FAILED");throw failure;}
@@ -61,12 +71,16 @@ public class KnowledgeService {
     }
     public static Document enrich(HybridRetrievalEngine.SearchHit hit){
         var metadata=new HashMap<>(hit.document().getMetadata());metadata.put("retrievalMode",hit.retrievalMode());metadata.put("sectionHeading",hit.sectionHeading());metadata.put("bm25Score",hit.bm25Score());metadata.put("denseScore",hit.denseScore());metadata.put("rrfScore",hit.rrfScore());metadata.put("rerankScore",hit.rerankScore());metadata.put("citationId",hit.citationId());metadata.put("offset",hit.offset());
+        metadata.put("modality",hit.modality());metadata.put("pageNo",hit.pageNo());metadata.put("previewAssetId",hit.previewAssetId());metadata.put("caption",hit.caption());
         return Document.builder().id(hit.document().getId()).text(hit.document().getText()).metadata(metadata).score(hit.finalScore()).build();
     }
     public CitationVerifier.Report verifyCitations(String answer,List<CitationVerifier.EvidenceChunk> chunks){return verifier.verify(answer,chunks);}
     public String context(String query){
         var documents=search(query);if(documents.isEmpty())return "知识库未找到相关资料。请明确说明这一点，不要虚构知识库证据。";
         var result=new StringBuilder();for(int i=0;i<documents.size();i++){var d=documents.get(i);result.append("[资料").append(i+1).append("] ").append(d.getMetadata().getOrDefault("filename","unknown"));
+            Object page=d.getMetadata().get("pageNo");String modality=String.valueOf(d.getMetadata().getOrDefault("modality","text"));
+            if(page instanceof Number number&&number.intValue()>0)result.append(" · 第").append(number.intValue()).append("页");
+            if(d.getMetadata().containsKey("blockId")||!"text".equals(modality)||(page instanceof Number number&&number.intValue()>0))result.append(" · ").append(switch(modality){case "table"->"表格";case "figure"->"图表";case "ocr_page"->"扫描页";default->"正文";});
             String heading=String.valueOf(d.getMetadata().getOrDefault("sectionHeading",""));if(!heading.isBlank())result.append(" (章节: ").append(heading).append(")");result.append("\n").append(d.getText()).append("\n\n");}return result.toString();
     }
 }

@@ -136,7 +136,7 @@ function nodeTests(text) {
     where={};
     const error=block.match(/\b(ERR_ASSERTION|AssertionError|SyntaxError|TypeError|ReferenceError|RangeError|[A-Z_]+_ERROR)\b/)?.[1] ?? 'Error';
     const kind=/ERR_ASSERTION|AssertionError/.test(error)?'assertion':error==='SyntaxError'?'compile':'execution';
-    const pattern=RegExp.escape(row[1]);
+    const pattern=row[1].replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
     const file=safeFile(loc.file);
     targets.push(failure(row[1],kind,error,loc,block.match(/(?:error:|\w+Error:)\s*([^\n]+)/)?.[1]??error,
       ['node','--test',`--test-name-pattern=^${pattern}$`,...(file?[file]:[])]));

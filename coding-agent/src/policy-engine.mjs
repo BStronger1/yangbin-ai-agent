@@ -124,8 +124,9 @@ export async function readWorkspacePolicy(workspace) {
     let initial;
     try { initial = await fs.lstat(file); }
     catch (error) { if (error.code === 'ENOENT') return Object.freeze({}); throw error; }
-    if (initial.isSymbolicLink() || initial.nlink > 1) fail('POLICY_LINK_REJECTED');
+    if (initial.isSymbolicLink()) fail('POLICY_LINK_REJECTED');
     if (!initial.isFile()) fail('POLICY_INVALID');
+    if (initial.nlink > 1) fail('POLICY_LINK_REJECTED');
     if (initial.size > POLICY_MAX_BYTES) fail('POLICY_TOO_LARGE');
     handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
     const opened = await handle.stat();

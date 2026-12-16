@@ -36,7 +36,8 @@ async function setup(t) {
   return {workspace,file,read,write,diffText,acceptedHunkIds:ids,expectedBeforeHashes:{'a.txt':sha256(a),'b.txt':sha256(b)}};
 }
 function repo(root) {
-  git(root,'init','-b','main');
+  git(root,'init');
+  git(root,'symbolic-ref','HEAD','refs/heads/main');
   git(root,'-c','core.autocrlf=false','add','a.txt','b.txt');
   git(root,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','-c','commit.gpgSign=false','commit','-m','fixture');
 }

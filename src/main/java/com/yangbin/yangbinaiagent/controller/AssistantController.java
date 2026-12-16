@@ -54,18 +54,34 @@ public class AssistantController {
         var owner=UserContext.current();
         return Flux.defer(()->{
             if(!subscriptions.tryAcquire())return Flux.error(new IllegalStateException("订阅连接已满，请稍后刷新"));
-            return Flux.interval(Duration.ZERO,Duration.ofSeconds(1))
+            Flux<ServerSentEvent<Object>> live;
+            try(var ignored=UserContext.open(owner)){
+                live=service.deltas(partnerId,id,mode)
+                    .map(delta->ServerSentEvent.builder((Object)delta).event("delta").build())
+                    .concatWith(Flux.defer(()->snapshot(partnerId,id,mode,owner)));
+            }catch(Exception e){subscriptions.release();return Flux.error(e);}
+            var polling=Flux.interval(Duration.ZERO,Duration.ofSeconds(1))
                 .publishOn(reactor.core.scheduler.Schedulers.boundedElastic())
                 .map(tick->{try(var ignored=UserContext.open(owner)){
                     try{return service.page(partnerId,id,null,8,mode);}catch(Exception e){throw new IllegalStateException("无法读取任务状态");}
                 }})
                 .distinctUntilChanged()
-                .concatMap(snapshot->{var state=ServerSentEvent.builder((Object)snapshot).event("state").build();
-                    return snapshot.turns()!=null&&!snapshot.turns().isEmpty()&&"RUNNING".equals(snapshot.turns().getLast().status())?Flux.just(state):Flux.just(state,ServerSentEvent.builder((Object)"[DONE]").event("done").build());})
+                .concatMap(this::stateEvents);
+            return Flux.merge(live,polling)
+                .publishOn(reactor.core.scheduler.Schedulers.boundedElastic(),32)
                 .takeUntil(event->"done".equals(event.event()))
                 .take(Duration.ofMinutes(5)) // Subscription lifetime only; browser may reconnect to the same durable record.
                 .doFinally(signal->subscriptions.release());
         });
+    }
+    private Flux<ServerSentEvent<Object>> snapshot(String partner,String id,String mode,UserContext.User owner){
+        try(var ignored=UserContext.open(owner)){return stateEvents(service.page(partner,id,null,8,mode));}
+        catch(Exception e){return Flux.error(new IllegalStateException("无法读取任务状态"));}
+    }
+    private Flux<ServerSentEvent<Object>> stateEvents(PartnerChatService.Page snapshot){
+        var state=ServerSentEvent.builder((Object)snapshot).event("state").build();
+        return snapshot.turns()!=null&&!snapshot.turns().isEmpty()&&"RUNNING".equals(snapshot.turns().getLast().status())
+            ?Flux.just(state):Flux.just(state,ServerSentEvent.builder((Object)"[DONE]").event("done").build());
     }
     @ExceptionHandler({IllegalArgumentException.class,org.springframework.web.bind.MissingServletRequestParameterException.class,org.springframework.http.converter.HttpMessageNotReadableException.class})
     public ResponseEntity<?> invalid(Exception e){return ResponseEntity.badRequest().body(Map.of("message",e instanceof IllegalArgumentException?e.getMessage():"请求参数或消息格式无效"));}

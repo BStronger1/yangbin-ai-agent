@@ -7,6 +7,7 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import readline from 'node:readline';
 import { ToolRuntime } from '../src/tools.mjs';
+const waitFor = async predicate => { for(let n=0;n<1000;n++){if(predicate())return;await new Promise(resolve=>setTimeout(resolve,2));}assert.fail('Timed out waiting for policy/approval I/O'); };
 
 async function fixture(t, options = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'yangbin-coding-test-'));
@@ -28,9 +29,11 @@ test('real file operations, unique edit and protected path rejection', async t =
 test('approval denial, allow-once and cancel never mutate before acceptance', async t => {
   const { tools, events, abort, workspace } = await fixture(t, { approvalMode: 'ask' });
   const denied = tools.execute('write', { path: 'no.txt', content: 'no' });
+  await waitFor(()=>tools.pending.size>0);
   tools.approve(events.at(-1).approvalId, false); await assert.rejects(denied, /rejected/);
   await assert.rejects(fs.stat(path.join(workspace, 'no.txt')));
   const accepted = tools.execute('write', { path: 'yes.txt', content: 'yes' });
+  await waitFor(()=>tools.pending.size>0);
   const id = events.at(-1).approvalId; tools.approve(id, true); await accepted;
   assert.throws(() => tools.approve(id, true), /expired/);
   const cancelled = tools.execute('write', { path: 'cancel.txt', content: 'x' }); abort.abort(); await assert.rejects(cancelled);
@@ -91,7 +94,7 @@ test('actual pi SDK + loopback model completes write/read/edit tool loop and res
   assert.equal(requests.length, 4);
   assert.equal((await fs.readdir(path.join(root,'operations','task-0'))).filter(f=>f.endsWith('.json')).length,2);
   assert.equal(events.filter(x => x.event?.type === 'approval_required').length, 2);
-  assert.deepEqual(requests[0].tools.map(x => x.function.name).sort(), ['edit', 'list', 'read', 'recall', 'ui_visual_check', 'write']);
+  assert.deepEqual(requests[0].tools.map(x => x.function.name).sort(), ['edit', 'external_mcp_call', 'knowledge_search', 'list', 'read', 'recall', 'skill_lookup', 'ui_visual_check', 'write']);
   assert.ok(requests[2].messages.some(x => x.role === 'tool' && x.content.includes('hello pi')));
   await turn('What did you just do?');
   assert.ok(requests.at(-1).messages.some(x => x.role === 'user' && JSON.stringify(x.content).includes('Create hello.txt')));

@@ -69,7 +69,7 @@ test('transfer purpose limits SDK tool exposure and rechecks grants before each 
   f.execution={mode:'react',workTransferPurpose:'ANALYZE',authorizeWorkTools:true};
   f.workDecision=false;
   const stopped=await run(f);assert.equal(stopped.ok,false);assert.equal(f.requests.length,1);
-  assert.deepEqual(f.requests[0].body.tools.map(item=>item.function.name).sort(),['list','read']);
+  assert.deepEqual(f.requests[0].body.tools.map(item=>item.function.name).sort(),['knowledge_search','list','read','skill_lookup']);
   assert.deepEqual(stopped.events.map(row=>row.event).filter(row=>row?.type==='work_permission_required').map(row=>row.action),['READ']);
   assert.ok(!stopped.events.some(row=>row.event?.type==='tool_start'));
   const g=await fixture(t,(_req,res,n)=>n===1?openai(res,{role:'assistant',tool_calls:[{index:0,id:'write-transfer',type:'function',function:{name:'write',arguments:'{"path":"new.txt","content":"candidate"}'}}]},'tool_calls'):openai(res,{role:'assistant',content:'done'}));
@@ -77,7 +77,7 @@ test('transfer purpose limits SDK tool exposure and rechecks grants before each 
   g.workDecision=true;
   const ok=await run(g);assert.equal(ok.ok,true,ok.stdout);
   assert.equal(await fs.readFile(path.join(g.workspace,'new.txt'),'utf8'),'candidate');
-  assert.deepEqual(g.requests[0].body.tools.map(item=>item.function.name).sort(),['edit','list','read','write']);
+  assert.deepEqual(g.requests[0].body.tools.map(item=>item.function.name).sort(),['edit','knowledge_search','list','read','skill_lookup','write']);
   assert.deepEqual(ok.events.map(row=>row.event).filter(row=>row?.type==='work_permission_required').map(row=>row.action),['PROPOSE_PATCH']);
 });
 test('a real SDK tool throw settles exactly once, and local admission denial sends no request', {timeout:60000}, async t=>{

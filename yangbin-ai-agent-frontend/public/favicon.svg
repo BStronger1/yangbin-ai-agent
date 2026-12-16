@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>yangbin AI</title>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="#10172d"/>
+  <path d="M18 18 32 33 46 18M32 33v15" fill="none" stroke="#e0e7ff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="46" cy="18" r="5" fill="#a5b4fc"/>
+</svg>

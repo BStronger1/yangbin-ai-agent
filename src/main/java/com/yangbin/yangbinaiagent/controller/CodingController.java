@@ -2,13 +2,21 @@ package com.yangbin.yangbinaiagent.controller;
 
 import com.yangbin.yangbinaiagent.coding.CodingService;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+import reactor.core.publisher.Flux;
+import java.time.Duration;
+import java.util.concurrent.Semaphore;
 import java.util.*;
 
 @RestController
 @RequestMapping("/ai/coding")
 public class CodingController {
     private final CodingService service;
+    private final Semaphore subscriptions=new Semaphore(32);
     public CodingController(CodingService service){this.service=service;}
     public record Approval(boolean approved) {}
     @PostMapping(value="/images",consumes="multipart/form-data") public Object uploadImage(@RequestParam("file") org.springframework.web.multipart.MultipartFile file)throws Exception{return service.uploadImage(file);}
@@ -19,6 +27,18 @@ public class CodingController {
     @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class) public ResponseEntity<?> imageError(org.springframework.web.server.ResponseStatusException e){return ResponseEntity.status(e.getStatusCode()).body(Map.of("message",Objects.toString(e.getReason(),"截图不可用")));}
     @GetMapping("/capabilities") public Map<String,Object> capabilities(@RequestParam(required=false) String modelProfileId)throws Exception{return service.capabilities(modelProfileId);}
     @GetMapping("/projects") public Object projects()throws Exception{return service.projects();}
+    @GetMapping(value="/projects/{projectId}/turns/{turnId}/events",produces=MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<String>> turnEvents(@PathVariable String projectId,@PathVariable String turnId)throws Exception {
+        var events=service.turnEvents(projectId,turnId); // Capture the authenticated owner before reactive dispatch.
+        return Flux.defer(()->{
+            if(!subscriptions.tryAcquire())return Flux.error(new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"订阅连接已满，请稍后刷新"));
+            return events.map(event->ServerSentEvent.builder(event.data()).event(event.event()).build())
+                .takeUntil(event->"done".equals(event.event()))
+                .take(Duration.ofMinutes(5))
+                .doFinally(signal->subscriptions.release());
+        });
+    }
+    @PostMapping("/projects/{projectId}/candidates/compare") public Object compareCandidates(@PathVariable String projectId,@RequestBody(required=false) CodingService.CandidateCompareInput input)throws Exception{return service.compareCandidates(projectId,input);}
     @GetMapping("/projects/{id}/recovery") public Object recovery(@PathVariable String id)throws Exception{return service.recovery(id);}
     @PostMapping("/projects/{id}/recovery/accept") public Object acceptRecovery(@PathVariable String id,@RequestBody CodingService.RecoveryAcceptance input)throws Exception{return service.acceptRecovery(id,input);}
     @PostMapping("/projects") public Object createProject(@RequestBody CodingService.ProjectInput input)throws Exception{return service.createProject(input);}

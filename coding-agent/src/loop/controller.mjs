@@ -4,13 +4,39 @@ const MODES=new Set(['auto','direct','react','plan','check','team']);
 export function requestsTeam(prompt) {
   return /多智能体|多代理|多个.*[Aa]gent|agent\s*team|multi.?agent/i.test(prompt);
 }
+function requestsExternalMcpCall(prompt) {
+ // An explicit invocation needs tools in auto mode. Mentions in explanations,
+ // questions about usage, and requests not to invoke do not grant that intent.
+ return prompt.split(/[。！？!?;；\n，,]/u).some(clause=>{
+  if(!/\bMCP\b|\bexternal_mcp_call\b/i.test(clause))return false;
+  const action=/(?:调用|使用|执行)|\b(?:call|invoke|use|execute|run)\b/i.exec(clause);
+  if(!action)return /^\s*external_mcp_call\s*\(/i.test(clause);
+  const prefix=clause.slice(0,action.index);
+  if(/解释|说明|介绍|讲解|如何|怎么|怎样|什么|\b(?:explain|describe|what|how|why|example)\b/i.test(prefix))return false;
+  if(/(?:不要|勿|别|禁止|无需|不必|不需要|不|do\s+not|don['’]t|never|without)\s*$/i.test(prefix))return false;
+  if(/是什么|什么意思|什么含义|什么原理|有何区别|有啥意义/.test(clause.slice(action.index)))return false;
+  return true;
+ });
+}
+function requestsSkillLookup(prompt) {
+ return prompt.split(/[。！？!?;；\n，,]/u).some(clause=>{
+  if(!/技能|\bskills?\b|\bskill_lookup\b/i.test(clause))return false;
+  const action=/(?:查询|查找|搜索|检索|列出|查看|读取|调用)|\b(?:look\s*up|lookup|list|find|search|query|inspect|use|call)\b/i.exec(clause);
+  if(!action)return /^\s*skill_lookup\s*\(/i.test(clause);
+  const prefix=clause.slice(0,action.index);
+  if(/解释|说明|介绍|讲解|如何|怎么|怎样|什么|\b(?:explain|describe|what|how|why|example)\b/i.test(prefix))return false;
+  if(/(?:不要|勿|别|禁止|无需|不必|不需要|不|do\s+not|don['’]t|never|without)\s*(?:再|去)?\s*$/i.test(prefix))return false;
+  if(/是什么|什么意思|什么含义|什么原理|有何区别|有啥意义/.test(clause.slice(action.index)))return false;
+  return true;
+ });
+}
 export function selectStrategy({mode='auto',prompt='',toolsAvailable=true,teamAvailable=false}) {
  if(!MODES.has(mode))throw new Error('Unknown execution mode');
  if(typeof prompt!=='string'||prompt.length>32000)throw new Error('Invalid strategy prompt');
  let chosen=mode,reason='使用你指定的执行方式。';
  if(mode==='auto'){
   if(requestsTeam(prompt)){chosen='team';reason='任务明确要求多智能体协作。';}
-  else if(/实现|修改|修复|重构|开发|部署|制作|启动|运行|游戏|文件|仓库|测试|implement|refactor|debug|file|repository|read|write|edit|create|test|fix|build/i.test(prompt)){chosen=prompt.length>350||/并且|然后|分阶段|集成|重构|规划|and then/i.test(prompt)?'plan':'react';reason=chosen==='plan'?'任务包含多步操作，先给出简短计划，再按工具证据执行。':'任务需要工具证据，按观察结果逐步执行。';}
+  else if(requestsExternalMcpCall(prompt)||requestsSkillLookup(prompt)||/实现|修改|修复|重构|开发|部署|制作|启动|运行|游戏|文件|仓库|测试|implement|refactor|debug|file|repository|read|write|edit|create|test|fix|build/i.test(prompt)){chosen=prompt.length>350||/并且|然后|分阶段|集成|重构|规划|and then/i.test(prompt)?'plan':'react';reason=chosen==='plan'?'任务包含多步操作，先给出简短计划，再按工具证据执行。':'任务需要工具证据，按观察结果逐步执行。';}
   else{chosen='direct';reason='当前任务可直接回答，无需计划或反思循环。';}
  }
  if(chosen==='team'&&!teamAvailable)throw new Error('团队执行器尚未启用，未启动任何子 Agent。');

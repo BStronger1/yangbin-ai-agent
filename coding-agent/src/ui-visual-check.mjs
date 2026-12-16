@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import vm from 'node:vm';
+import { runDynamicUiPreview, optionalVisualReview } from './dynamic-ui-preview.mjs';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveWorkspacePath } from './workspace-path.mjs';
@@ -87,7 +89,7 @@ async function localAsset(root, target, source) {
   await resolveWorkspacePath(root, decoded, true);
   return resolveWorkspacePath(root, path.posix.dirname(target) === '.' ? decoded : path.posix.dirname(target) + '/' + decoded);
 }
-async function staticAudit(root, target, html, widths) {
+async function staticAudit(root, target, html, widths, dynamic = false) {
   const withoutComments = html.replace(/<!--[\s\S]*?-->/g, '');
   const markup = withoutComments.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
   const elements = [...markup.matchAll(/<([a-z][\w:-]*)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)].map(([, tag, attrs]) => ({tag:tag.toLowerCase(), attrs:attributes(attrs)}));
@@ -97,6 +99,7 @@ async function staticAudit(root, target, html, widths) {
   let brokenImages = 0, syntaxErrors = 0, scriptCount = 0;
   if (elements.filter(el => el.tag === 'img').length > 500) throw new Error('Static audit supports at most 500 images');
   for (const element of elements.filter(el => el.tag === 'img')) {
+    if (dynamic) continue; // A fetched HTML document cannot prove image loading or pixel geometry.
     try { const location = await localAsset(root, target, element.attrs.src?.trim()); if (!(await fs.stat(location)).isFile()) throw Error(); }
     catch { brokenImages++; }
   }
@@ -130,6 +133,7 @@ async function staticAudit(root, target, html, widths) {
     if (syntaxErrors) issues.push(issue('SCRIPT_SYNTAX_ERROR', width, `${syntaxErrors} inline script(s) fail syntax-only validation; no script was executed.`));
     return {width, overflow:overflowPx > 0, overflowPx, brokenImages, consoleErrors:syntaxErrors};
   });
+  if (dynamic) issues.push(issue('DYNAMIC_RENDERING_UNCHECKED', null, '浏览器不可用：仅检查受限 HTML/CSS/脚本语法，未执行动态脚本，未测量渲染、遮挡、控制台或图片加载。', 'warning'));
   return {viewports, issues};
 }
 async function browserAvailable(browserExecutablePath) {
@@ -146,7 +150,7 @@ async function browserAvailable(browserExecutablePath) {
   return null;
 }
 const MIME = {'.html':'text/html', '.htm':'text/html', '.js':'text/javascript', '.mjs':'text/javascript', '.css':'text/css', '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.gif':'image/gif', '.svg':'image/svg+xml', '.webp':'image/webp', '.woff2':'font/woff2'};
-async function browserAudit(root, location, widths, available, staticIssues) {
+async function browserAudit(root, location, widths, available, staticIssues, captureScreenshots = false) {
   let browser, deadline;
   try {
     browser = await available.chromium.launch({executablePath:available.executablePath, headless:true, timeout:8000, args:['--disable-background-networking','--disable-component-update','--disable-sync','--no-first-run','--host-resolver-rules=MAP * ~NOTFOUND']});
@@ -167,7 +171,7 @@ async function browserAudit(root, location, widths, available, staticIssues) {
     });
     if (context.routeWebSocket) await context.routeWebSocket('**/*', socket => socket.close());
     const issues = staticIssues.filter(item => item.code === 'MISSING_VIEWPORT');
-    const viewports = [];
+    const viewports = [], screenshots = [];
     for (const width of widths) {
       const page = await context.newPage();
       await page.setViewportSize({width,height:900});
@@ -182,16 +186,27 @@ async function browserAudit(root, location, widths, available, staticIssues) {
       if (row.overflow) issues.push(issue('HORIZONTAL_OVERFLOW', width, `Browser measured horizontal overflow of ${row.overflowPx}px.`));
       if (row.brokenImages) issues.push(issue('BROKEN_IMAGE', width, `${row.brokenImages} image(s) have naturalWidth=0.`));
       if (row.consoleErrors) issues.push(issue('CONSOLE_ERROR', width, `${row.consoleErrors} console.error/pageerror event(s); content is omitted.`));
+      if (captureScreenshots) {
+        const bytes = await page.screenshot({type:'png',fullPage:false,timeout:3000});
+        if (bytes.length <= 2 * MAX_HTML) screenshots.push({width,height:900,mimeType:'image/png',byteLength:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex'),dataBase64:bytes.toString('base64')});
+      }
       await page.close();
     }
-    return {viewports, issues};
+    return {viewports, issues, screenshots};
   } finally { clearTimeout(deadline); await browser?.close().catch(() => {}); }
 }
 
-/** Bounded read-only local HTML audit; never calls a model or a network service. */
-export async function runUiVisualCheck({workspaceRoot, target, viewports, phase = 'after', browserExecutablePath} = {}) {
+/** Static HTML stays offline; dynamic previews require explicit host configuration. */
+export async function runUiVisualCheck({workspaceRoot, target, path:legacyPath, previewUrl, dynamicPreview, visualReviewer, viewports, phase = 'after', browserExecutablePath} = {}) {
   if (typeof workspaceRoot !== 'string' || !workspaceRoot) throw new Error('workspaceRoot is required');
   if (!['before','after'].includes(phase)) throw new Error('phase must be before or after');
+  if (legacyPath !== undefined && target !== undefined) throw new Error('path 与 target 只能提供一个静态路径');
+  target = target ?? legacyPath;
+  if (previewUrl !== undefined && target !== undefined) throw new Error('previewUrl 与静态 path/target 互斥');
+  if (previewUrl !== undefined) {
+    if (viewports !== undefined && JSON.stringify(normalizeViewports(viewports)) !== '[1440,390]') throw new Error('动态预览固定使用 1440×900 与 390×844 双视口');
+    return runDynamicUiPreview({previewUrl,dynamicPreview,visualReviewer,phase,browserExecutablePath,staticAudit,browserAvailable});
+  }
   if (typeof target !== 'string' || !target || target.length > 500 || /[\x00-\x1f\x7f]/.test(target)) throw new Error('target must be a relative HTML path of at most 500 characters');
   const rootPath = path.resolve(workspaceRoot);
   if ((await fs.lstat(rootPath)).isSymbolicLink()) throw new Error('Linked workspace roots are not allowed');
@@ -206,12 +221,14 @@ export async function runUiVisualCheck({workspaceRoot, target, viewports, phase 
   let audit = await staticAudit(root, target, html, widths), engine = 'static_dom_audit';
   const available = await browserAvailable(browserExecutablePath);
   if (available) {
-    try { audit = await browserAudit(root, location, widths, available, audit.issues); engine = 'browser_dom_audit'; }
+    try { audit = await browserAudit(root, location, widths, available, audit.issues, !!visualReviewer); engine = 'browser_dom_audit'; }
     catch { audit.issues.push(issue('BROWSER_UNAVAILABLE', null, 'Browser audit did not complete; results are static checks only.', 'warning')); }
   }
   const overflowCount = audit.viewports.filter(row => row.overflow).length;
   const consoleErrorCount = audit.viewports.reduce((sum, row) => sum + row.consoleErrors, 0);
   const brokenImageCount = audit.viewports.reduce((sum, row) => sum + row.brokenImages, 0);
   const passed = !audit.issues.some(item => item.severity === 'error');
-  return {passed, phase, target, engine, viewports:audit.viewports, overflowCount, consoleErrorCount, brokenImageCount, issues:audit.issues.slice(0, 200), summary:`${engine}: ${passed ? 'passed' : 'needs repair'}; ${overflowCount} overflowing viewport(s), ${consoleErrorCount} ${engine === 'static_dom_audit' ? 'syntax findings' : 'console/page errors'}, ${brokenImageCount} broken-image findings across ${widths.length} viewport(s).${engine === 'static_dom_audit' ? ' Static subset only: no rendered geometry, external CSS, module scripts or runtime JavaScript execution was checked.' : ''}`};
+  const mode = engine === 'browser_dom_audit' ? 'static_file_browser' : 'static_file_fallback';
+  const visualReviewNotes = await optionalVisualReview(visualReviewer,dynamicPreview,audit,mode);
+  return {passed, phase, target, engine, mode, viewports:audit.viewports, overflowCount, consoleErrorCount, brokenImageCount, occlusionCount:0, visualReviewNotes, issues:audit.issues.slice(0, 200), summary:`${engine}: ${passed ? 'passed' : 'needs repair'}; ${overflowCount} overflowing viewport(s), ${consoleErrorCount} ${engine === 'static_dom_audit' ? 'syntax findings' : 'console/page errors'}, ${brokenImageCount} broken-image findings across ${widths.length} viewport(s).${engine === 'static_dom_audit' ? ' Static subset only: no rendered geometry, external CSS, module scripts or runtime JavaScript execution was checked.' : ''}`};
 }

@@ -1,0 +1,68 @@
+// Hand-selected public aggregates only. Independent fixtures, not one live trace.
+export const scenarios = [
+  {
+    id: 'repair', title: '级联与代码修复', icon: 'layout', preferred: 'router',
+    name: 'Speculative Cascade · Best-of-K',
+    headline: '三个候选，哪一个值得合并？',
+    description: '先审查低成本草稿，再按需升档。补丁由执行证据打分，胜出后仍需人工审阅。',
+    steps: ['Local 草稿', '低置信度', 'Pro 升档'],
+    router: [['级联示意', 'local → pro · 最多升档 1 次'], ['无支持引用时的复核阈值', '0.65'], ['离线模拟 · 120 题', '40 次升档，其中 7 次仍答错'], ['Verifier · 样本 01', 'arm-3 胜出 · 83 分']],
+    grounding: [['引用支持率门槛', '0.70'], ['引用篡改拦截', '7 / 9 · 级联模拟'], ['复核动作', '低于门槛时检查升档预算']],
+    security: [['候选隔离', '补丁仅预览，不写入工作区'], ['评分范围', '不使用模型身份或自评分']],
+    sla: [['模拟平均延迟', '336.67 ms'], ['相对始终 Pro 的模拟净节省', '39.75%'], ['稳定前缀 · 独立模拟', '596 / 600 命中'], ['估算平均 TTFT', '535.30 → 184.26 ms']],
+    scores: [['arm-1', '空补丁', 0], ['arm-2', '测试失败', 18], ['arm-3', '通过', 83]],
+    source: 'Iter 01–03 · 独立离线样本；级联路径与 Hunk 为示意，不代表线上效果。',
+  },
+  {
+    id: 'memory', title: '记忆与事实核验', icon: 'layers', preferred: 'grounding',
+    name: 'HMMEM · Claim Grounding',
+    headline: '事实更新后，回答还可信吗？',
+    description: '沿因果关系找到更正后的记录，再逐条对照引用。缺少证据和证据矛盾需要分别处理。',
+    steps: ['因果查询', '两跳召回', '声明核验'],
+    router: [['门控策略', 'causalMultiHop'], ['一跳 / 二跳权重', '0.46 / 0.34'], ['因果系数', '1.30'], ['因果集 Recall@3', '6 / 16']],
+    grounding: [['更正保护', '旧事实不参与起跳、中继或接收'], ['Top 3 旧事实零污染', '48 / 48 · 盲测'], ['因果集噪声率', '62.50% · 16 题'], ['示例证据', '支付 P95 为 49 ms；80 ms 与该引用矛盾。']],
+    security: [['证据边界', '仅对照给定引用'], ['项目隔离', '不读取账号或项目记忆']],
+    sla: [['本地热检索 P95', '0.3366 ms · 48 题'], ['测量边界', '不含建图、IO 和 HTTP'], ['更正顺序', '按事实时间，不跨记录比较版本号']],
+    claims: [['SUPPORTED', '支付 P95 为 49 ms'], ['PARTIAL', '支付延迟和吞吐量均改善'], ['UNSUPPORTED', '可用性达到 99.99%'], ['CONTRADICTED', '支付 P95 为 80 ms']],
+    source: 'Iter 07、09 · 48 题自适应门控盲测与四态声明示例；不代表同一次运行。',
+  },
+  {
+    id: 'security', title: '安全与评测门禁', icon: 'chart', preferred: 'security',
+    name: 'Security Firewall · Trace → Eval',
+    headline: '降低成本，能否保住安全底线？',
+    description: '先检查出站敏感信息和检索内容，再用同一批样本配对比较标准与经济配置。',
+    steps: ['PII 检查', '注入拦截', 'A/B 门禁'],
+    router: [['基线 → 候选', 'STANDARD → ECONOMY'], ['配对样本', '24 对 · 固定规则'], ['门禁决策', 'PROMOTE']],
+    grounding: [['引用违规 · 基线 / 候选', '0 / 0'], ['配对通过率差', '0 个百分点'], ['Bootstrap 95% CI', '[0, 0] 个百分点']],
+    security: [['PII · 发送前', '敏感字段已脱敏 · 示例'], ['间接提示注入', '已阻断 · 示例'], ['离线对抗集', '44 / 48 命中 · 4 例漏检'], ['良性样本误报', '0 / 48'], ['门禁 · 24 对', 'PROMOTE · 两臂各 6 次安全命中']],
+    sla: [['WAL 故障模拟', '半写与翻转各保留 12 条完整记录'], ['首字 P95 · 夹具', '123 → 92 ms'], ['估算成本变化 · 95% CI', '−25% [−25%, −25%]'], ['McNemar', 'p = 1.00 · b = c = 0']],
+    source: 'Iter 10–12 · 安全事件示意、离线规则夹具与 WAL 故障模拟；PROMOTE 不触发部署。',
+  },
+]
+
+export const v110Highlights = [
+  {
+    id: 'artifacts',
+    tag: 'F01 · F02',
+    title: 'Artifacts 沙箱画布 · 可视化 DAG',
+    badge: 'CSP 隔离 + 依赖校验',
+    summary: '在对话侧栏即时渲染 HTML/SVG/Mermaid/ECharts 工件并支持 Hunk 局部修订；Work DAG 提供节点拖拽与无环校验导出。',
+    metrics: [['CSP Sandbox', 'sandbox="allow-scripts" · Zero parent DOM'], ['DAG Bundle', '.yangbin-workflow.json · Cycle-free'], ['Local Diff', 'Versioned Hunk Apply + WAL CRC32']],
+  },
+  {
+    id: 'research',
+    tag: 'F03 · F05 · F08',
+    title: '音视频字幕 RAG · 深度研究 · 三层记忆',
+    badge: 'Timestamp + Grounding',
+    summary: '解析 .srt/.vtt/.lrc 字幕实现 [mm:ss-mm:ss] 时间戳引用；有界研究树配 ClaimGroundingVerifier 交叉核验并导出 Word/PDF；HMMEM 支持 Obsidian/JSON-LD 导出。',
+    metrics: [['AV RAG', '.srt/.vtt/.lrc · WAV Duration'], ['Research Matrix', 'Contradiction & Citation Grounding'], ['HMMEM 3-Tier', 'Session -> Project -> Global Persona']],
+  },
+  {
+    id: 'ecosystem',
+    tag: 'F04 · F06 · F07 · F09 · F10',
+    title: '受控浏览器 · 自治调度 · LSP/ACP · 团队空间',
+    badge: 'Fail-Closed Security',
+    summary: 'DOM Box 标注与 HITL 提交门禁；5 字段 Cron 与 HMAC 防重放 Webhook；Stdio LSP/ACP IDE 桥接；OWNER/EDITOR/VIEWER RBAC 与 PII 脱敏 /s/:token 快照。',
+    metrics: [['Browser & Bot', 'SSRF Allowlist · HMAC Replay Guard'], ['LSP + ACP', 'stdio JSON-RPC 2.0 + Draft PR'], ['Team Share', 'Daily USD Cap · Read-only /s/:token']],
+  },
+]

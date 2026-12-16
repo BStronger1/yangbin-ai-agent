@@ -10,18 +10,32 @@ import java.util.*;
 @ConfigurationProperties(prefix = "app.router")
 public class RouterProperties {
     public static final List<String> BUDGET_MODES = List.of("economy", "balanced", "quality");
+    static final List<String> TIER_NAMES = List.of("local", "flash", "pro", "mm_ocr_text", "mm_local_vlm", "mm_cloud_vlm");
     private boolean enabled, shadowOnly, multimodalEnabled;
+    private boolean cascadeEnabled = false;
+    private double cascadeMinFaithfulness = 0.70, cascadeConfidenceReviewFloor = 0.65;
+    private int cascadeMaxEscalations = 1;
     private String baseUrl = "http://127.0.0.1:18129", defaultBudgetMode = "balanced", canaryUsers = "";
     private Set<String> canaryUserIds = Set.of();
     private int timeoutMs = 250, circuitFailureThreshold = 3;
     private long circuitCooldownMs = 30000;
     private Map<String,Tier> tiers = new LinkedHashMap<>();
     public RouterProperties() {
-        for (String tier : List.of("local", "flash", "pro", "mm_ocr_text", "mm_local_vlm", "mm_cloud_vlm"))
-            tiers.put(tier, new Tier());
+        for (String tier : TIER_NAMES) tiers.put(tier, new Tier());
     }
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean value) { enabled = value; }
+    public boolean isCascadeEnabled() { return cascadeEnabled; }
+    public void setCascadeEnabled(boolean value) { cascadeEnabled = value; }
+    public double getCascadeMinFaithfulness() { return cascadeMinFaithfulness; }
+    public void setCascadeMinFaithfulness(double value) { cascadeMinFaithfulness = threshold(value, 0.70); }
+    public double getCascadeConfidenceReviewFloor() { return cascadeConfidenceReviewFloor; }
+    public void setCascadeConfidenceReviewFloor(double value) { cascadeConfidenceReviewFloor = threshold(value, 0.65); }
+    public int getCascadeMaxEscalations() { return cascadeMaxEscalations; }
+    public void setCascadeMaxEscalations(int value) { cascadeMaxEscalations = Math.max(0, Math.min(1, value)); }
+    private static double threshold(double value, double fallback) {
+        return Double.isFinite(value) ? Math.max(0, Math.min(1, value)) : fallback;
+    }
     public boolean isMultimodalEnabled() { return multimodalEnabled; }
     public void setMultimodalEnabled(boolean value) { multimodalEnabled = value; }
     public boolean isShadowOnly() { return shadowOnly; }

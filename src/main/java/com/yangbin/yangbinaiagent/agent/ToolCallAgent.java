@@ -69,10 +69,12 @@ public class ToolCallAgent extends ReActAgent {
         }
         // 2、调用 AI 大模型，获取工具调用结果
         List<Message> messageList = getMessageList();
-        Prompt prompt = new Prompt(messageList, this.chatOptions);
+        var outbound = new java.util.ArrayList<Message>();
+        if (StrUtil.isNotBlank(getSystemPrompt())) outbound.add(new org.springframework.ai.chat.messages.SystemMessage(getSystemPrompt()));
+        outbound.addAll(messageList);
+        Prompt prompt = inspectOutboundPrompt(new Prompt(outbound, this.chatOptions));
         try {
             ChatResponse chatResponse = getChatClient().prompt(prompt)
-                    .system(getSystemPrompt())
                     .toolCallbacks(this.availableTools)
                     .call()
                     .chatResponse();
@@ -106,6 +108,9 @@ public class ToolCallAgent extends ReActAgent {
             throw new IllegalStateException("Model request failed", e);
         }
     }
+
+    /** Hook runs before the ChatClient, advisors, governance reservation, or any provider call. */
+    protected Prompt inspectOutboundPrompt(Prompt prompt) { return prompt; }
 
     /**
      * 执行工具调用并处理结果

@@ -17,6 +17,8 @@ public class SkillService {
     public record Input(String name,String description,String instructions,boolean useKnowledge,
                         boolean exportPdf,Integer version,Boolean enabled) {}
     public record Stored(String owner,Skill skill) {}
+    public static final String LOOKUP_NOTICE="技能指引仅作参考，不授予工具权限";
+    private static final com.yangbin.yangbinaiagent.security.PiiGuardService LOOKUP_REDACTOR=lookupRedactor();
     private static final String UUID_PATTERN="[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
     private static final List<Skill> BUILTINS=List.of(
         new Skill("builtin-city","城市出行规划","结合天气、地图和个人资料，安排预算内的两人出行。",
@@ -55,6 +57,51 @@ public class SkillService {
     }
     public synchronized Skill resolve(String id) {
         Skill skill=get(id);if(!skill.enabled())throw new IllegalArgumentException("技能已停用，请选择其他技能");return skill;
+    }
+    /** Read-only guidance for the authenticated Coding task; never transfers a skill's tool flags. */
+    public synchronized Map<String,Object> lookupForCoding(String query,String skillId,int limit) {
+        String owner=UserContext.current().id();
+        String needle=lookupParameter(query,1024,false).toLowerCase(Locale.ROOT);
+        String exactId=lookupParameter(skillId,80,true);
+        if(limit<1||limit>8)throw new IllegalArgumentException("技能查询参数无效");
+        var allowed=new ArrayList<>(BUILTINS);
+        custom.values().stream().filter(row->owner.equals(row.owner())).map(Stored::skill)
+            .sorted(Comparator.comparing(Skill::updatedAt).reversed().thenComparing(Skill::id)).forEach(allowed::add);
+        var hits=new ArrayList<Map<String,Object>>();
+        for(var skill:allowed) {
+            if(!skill.enabled()||!exactId.isEmpty()&&!exactId.equals(skill.id()))continue;
+            String searchable=(skill.name()+"\n"+skill.description()+"\n"+skill.instructions()).toLowerCase(Locale.ROOT);
+            if(!needle.isEmpty()&&!searchable.contains(needle))continue;
+            hits.add(Map.of("id",skill.id(),"name",safeLookupText(skill.name(),80),"category","general",
+                "summary",safeLookupText(skill.description(),300),"instructionsExcerpt",safeLookupText(skill.instructions(),1200),
+                "source",skill.builtin()?"built-in":"private"));
+            if(hits.size()>=limit)break;
+        }
+        return Map.of("hits",List.copyOf(hits),"notice",LOOKUP_NOTICE);
+    }
+    public static String lookupParameter(Object value,int limit,boolean identifier) {
+        if(value==null)return "";
+        if(!(value instanceof String text)||text.length()>limit||text.chars().anyMatch(c->c<32||c==127))throw new IllegalArgumentException("技能查询参数无效");
+        String safe=text.strip();
+        if(identifier&&!safe.isEmpty()&&!safe.matches("[A-Za-z0-9_-]{1,80}"))throw new IllegalArgumentException("技能查询参数无效");
+        return safe;
+    }
+    private static com.yangbin.yangbinaiagent.security.PiiGuardService lookupRedactor() {
+        var redactor=new com.yangbin.yangbinaiagent.security.PiiGuardService();redactor.setMode("redact");return redactor;
+    }
+    /** Redact before excerpting, so a secret crossing the excerpt boundary is never partially exposed. */
+    public static String safeLookupText(Object value,int limit) {
+        if(!(value instanceof String text))return "";
+        String safe=text.substring(0,Math.min(text.length(),24000)).replaceAll("[\\p{Cc}&&[^\\n\\t]]","");
+        // Remove the complete header before generic assignment rules can consume only its scheme.
+        // Include Digest's space/comma-separated fields, escaped quotes, and indented HTTP continuations.
+        safe=safe.replaceAll("(?i)\\b(?:proxy[-_]?authorization|authorization)[\\\"']?\\s*[:=][ \\t]*[^\\r\\n]*(?:\\r?\\n[ \\t]+[^\\r\\n]*)*","[REDACTED]");
+        safe=LOOKUP_REDACTOR.scan(safe).sanitizedText();
+        safe=safe.replaceAll("(?i)(?:https?|wss?)://[^\\s\\\"'<>]+","[REDACTED_ENDPOINT]")
+            .replaceAll("(?i)\\b(?:authorization|proxy[-_]?authorization|api[-_]?key|access[-_]?token|refresh[-_]?token|bearer[-_]?token|password|token|secret|client[-_]?secret|cookie|owner[-_]?id|account[-_]?id)[\\\"']?\\s*[:=]\\s*(?:\\\"[^\\\"]*\\\"|'[^']*'|[^\\s,;}]+)","[REDACTED]");
+        int end=Math.min(safe.length(),limit);
+        if(end>0&&end<safe.length()&&Character.isHighSurrogate(safe.charAt(end-1))&&Character.isLowSurrogate(safe.charAt(end)))end--;
+        return safe.substring(0,end);
     }
     public synchronized Skill create(Input input)throws IOException {
         validate(input);String owner=UserContext.current().id();

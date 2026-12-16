@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash, randomUUID} from 'node:crypto';
-import {localPath, mutationError} from '../yangbin-ai-agent-frontend/src/local-directory.js';
+import {localPath, mutationError, policyMutationText} from '../yangbin-ai-agent-frontend/src/local-directory.js';
 import {readPage} from '../coding-agent/src/tools.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -76,6 +76,12 @@ export class CandidateWorkspace {
     if(bytes.length<=limit)this.observed.set(args.path,{value,hash:hash(bytes)});
     return args.paged?JSON.stringify(readPage(value,args)):value;
   }
+  async policyPrepare({operation, arguments:args}) {
+    const staged=await json(this.file(args.path));
+    const bytes=staged?Buffer.from(staged.after):await this.original(args.path);
+    const after=policyMutationText(operation,args,bytes===null?null:text(bytes),limit);
+    return JSON.stringify({version:1,bytesWritten:Buffer.byteLength(after),beforeHash:bytes===null?null:hash(bytes)});
+  }
   async list(name='.'){
     const parts=localPath(name,true),prefix=parts.length?parts.join('/')+'/':'';
     const staged=(await this.staged()).filter(c=>c.path.startsWith(prefix));
@@ -139,6 +145,7 @@ export class CandidateWorkspace {
       receipt={effect:'NO_EFFECT',phase:'VALIDATING'};
       const existing=await json(this.file(args.path));
       const onDisk=await this.original(args.path),seen=this.observed.get(args.path);
+      if(Object.hasOwn(args,'policyBeforeHash') && args.policyBeforeHash!==(existing?hash(existing.after):onDisk===null?null:hash(onDisk)))throw new Error('策略预检后文件已变化，请重新读取');
       if(!existing && !seen && onDisk!==null)throw new Error('请先读取需要修改的文件');
       const before=existing?existing.before:(seen?.value??null);
       const baseHash=existing?existing.baseHash:(seen?.hash??null);

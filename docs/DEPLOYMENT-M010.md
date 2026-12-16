@@ -1,12 +1,14 @@
 # M010 服务器发布记录
 
+> 公开源码中的部署地址与账号已替换为示例占位；下列历史验收结论保留，不代表本轮部署或当前线上状态。
+
 2026-10-17，用户明确要求将新版本部署到服务器。发布已成功，原入口现运行新版。
 
 ## 当前入口
 
-- 技能广场：http://172.16.185.103:18825/skills
-- 工作伙伴：http://172.16.185.103:18825/skills?tab=partners
-- PPT工作台：http://172.16.185.103:18825/presentation
+- 技能广场：http://deployment-host.invalid:18825/skills
+- 工作伙伴：http://deployment-host.invalid:18825/skills?tab=partners
+- PPT工作台：http://deployment-host.invalid:18825/presentation
 - /tasks继续承载出行任务，首页/与/skills为多领域广场。沿用原账号登录。
 
 ## 版本与备份

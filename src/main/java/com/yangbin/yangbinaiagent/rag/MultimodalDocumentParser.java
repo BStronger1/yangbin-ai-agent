@@ -1,5 +1,6 @@
 package com.yangbin.yangbinaiagent.rag;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.*;
 import com.yangbin.yangbinaiagent.models.ModelEndpointPolicy;
@@ -20,10 +21,10 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Optional local parser. Configuration is administrator-owned, never an upload parameter. */
+/** Office/HTML stay in-process. Only PDF and prepared images may use the optional administrator-configured sidecar. */
 @Component
 public class MultimodalDocumentParser {
-    public static final int MAX_INPUT_BYTES = 1024 * 1024;
+    public static final int MAX_INPUT_BYTES = 5 * 1024 * 1024;
     public static final int MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
     public static final String ASSET_ID_PATTERN = "[A-Za-z0-9][A-Za-z0-9_-]{0,79}";
     private static final Set<String> MODALITIES = Set.of("text", "table", "figure", "ocr_page");
@@ -33,8 +34,17 @@ public class MultimodalDocumentParser {
     private final boolean parseAllPdf, allowPrivate;
 
     public record ParsedBlock(String blockId, String modality, int pageNo, String sectionHeading,
-                              String caption, String text, String previewAssetId) {
+                              String caption, String text, String previewAssetId,
+                              @JsonInclude(JsonInclude.Include.NON_EMPTY) String sheetName,
+                              @JsonInclude(JsonInclude.Include.NON_DEFAULT) int rowStart,
+                              @JsonInclude(JsonInclude.Include.NON_DEFAULT) int rowEnd,
+                              @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean truncated) {
+        public ParsedBlock(String blockId, String modality, int pageNo, String sectionHeading,
+                           String caption, String text, String previewAssetId) {
+            this(blockId, modality, pageNo, sectionHeading, caption, text, previewAssetId, "", 0, 0, false);
+        }
         public ParsedBlock {
+            sheetName = Objects.requireNonNullElse(sheetName, "");
             modality = Objects.requireNonNullElse(modality, "text").strip().toLowerCase(Locale.ROOT);
             if (!MODALITIES.contains(modality)) throw new IllegalArgumentException("未知文档模态");
             sectionHeading = Objects.requireNonNullElse(sectionHeading, "");
@@ -74,9 +84,13 @@ public class MultimodalDocumentParser {
     public boolean parseAllPdf() { return parseAllPdf; }
 
     public Optional<ParsedDocument> parse(String filename, String mime, byte[] content) {
+        if (OfficeAndRepoIngestParser.supports(filename)) {
+            return Optional.of(OfficeAndRepoIngestParser.parse(filename, mime, content));
+        }
         if (!enabled() || content == null || content.length == 0 || content.length > MAX_INPUT_BYTES
                 || filename == null || filename.length() > 120
                 || !Set.of("application/pdf", "image/png", "image/jpeg").contains(Objects.requireNonNullElse(mime, ""))) return Optional.empty();
+        if (!OfficeAndRepoIngestParser.matchesBinary(filename, mime, content)) return Optional.empty();
         var pending = new AtomicReference<HttpPost>();
         var task = new FutureTask<Optional<ParsedDocument>>(() -> request(filename, mime, content, pending));
         Thread worker = null;
@@ -146,7 +160,7 @@ public class MultimodalDocumentParser {
             String id = string(node, "assetId", 80, true), mime = string(node, "mime", 20, true);
             if (!validAssetId(id) || !entry.getKey().equals(id) || !Set.of("image/png", "image/jpeg").contains(mime)) throw invalid();
             byte[] bytes = Base64.getDecoder().decode(string(node, "content_base64", 1400000, true));
-            if (bytes.length == 0 || bytes.length > MAX_INPUT_BYTES) throw invalid();
+            if (bytes.length == 0 || bytes.length > 1024 * 1024) throw invalid();
             var image = processor.prepare(bytes, id + (mime.equals("image/png") ? ".png" : ".jpg"), mime);
             interrupted();
             assets.put(id, new PreviewAsset(id, image.mime(), image.bytes()));

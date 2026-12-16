@@ -254,7 +254,7 @@ test('Work transfer reauthorizes the candidate read, edit and sandbox checks and
   for(const request of result.requests){
     const names=request.tools.map(tool=>tool.function.name);
     assert.ok(names.includes('verify_tests'));
-    assert.ok(names.every(name=>['list','read','write','edit','verify_tests'].includes(name)));
+    assert.ok(names.every(name=>['list','read','write','edit','verify_tests','knowledge_search'].includes(name)));
   }
   const original=await fs.readFile(path.join(result.workspace,'..','original-labels.py'),'utf8');
   assert.equal(original,'def label(value):\n    return value\n');

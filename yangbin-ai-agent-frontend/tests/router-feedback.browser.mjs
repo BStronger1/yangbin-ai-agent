@@ -8,13 +8,19 @@ const frontend = fileURLToPath(new URL('../', import.meta.url));
 const out = path.resolve(process.env.EVIDENCE_DIR || 'tmp/router-feedback-ui');
 await fs.mkdir(out, { recursive: true });
 const catalog = JSON.parse(await fs.readFile(path.join(frontend, '../src/main/resources/work/catalog.json'), 'utf8'));
-const origin = 'http://feedback-fixture.test', checks = [], errors = [], feedback = [];
+const origin = 'http://feedback-fixture.test', checks = [], errors = [], feedback = [], consoleErrors = [], expectedConsoleErrors = [];
 const base = { enabled: true, applied: true, tier: 'local', intent: 'general_chat_qa', budgetMode: 'economy',
   chosenModel: 'Qwen/Qwen3-4B', requestId: 'a'.repeat(32), traceId: 'b'.repeat(32), text: 'PRIVATE_INPUT_SENTINEL', secret: 'PRIVATE_SECRET_SENTINEL' };
 let decision = { ...base }, offline = false, count = 3;
 const browser = await chromium.launch({ headless: true, ...(process.env.CHROME_EXECUTABLE_PATH ? { executablePath: process.env.CHROME_EXECUTABLE_PATH } : {}) });
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 page.on('pageerror', error => errors.push(String(error)));
+page.on('console', message => {
+  if (message.type() !== 'error') return;
+  const diagnostic = { text: message.text(), url: message.location().url };
+  if (offline && diagnostic.url === origin + '/api/ai/router/feedback' && diagnostic.text === 'Failed to load resource: net::ERR_CONNECTION_FAILED') expectedConsoleErrors.push(diagnostic);
+  else consoleErrors.push(diagnostic);
+});
 await page.route('**/*', async route => {
   const request = route.request(), url = new URL(request.url()), p = url.pathname;
   const reply = json => route.fulfill({ json });
@@ -79,9 +85,12 @@ try {
   }
   mark('telemetry renders positive and zero counts while preserving older response compatibility');
   assert.deepEqual(errors, []);
+  assert.deepEqual(consoleErrors, []);
+  assert.equal(expectedConsoleErrors.length, 1);
+  mark('only the explicit offline feedback negative case emits a console diagnostic');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   mark('mobile layout fits and no page errors');
 } finally {
-  await fs.writeFile(path.join(out, 'report.json'), JSON.stringify({ passed: checks.length, checks, pageErrors: errors, paidModelCalls: 0, scope: 'Production frontend build with local intercepted fixtures' }, null, 2));
+  await fs.writeFile(path.join(out, 'report.json'), JSON.stringify({ passed: checks.length, checks, pageErrors: errors, consoleErrors, expectedConsoleErrors, paidModelCalls: 0, scope: 'Production frontend build with local intercepted fixtures' }, null, 2));
   await browser.close();
 }

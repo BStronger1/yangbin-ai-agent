@@ -34,9 +34,15 @@ public abstract class BaseAgent {
  private void notifyFinished(){if(!notified.get()){completion.accept(terminalStatus,output.toString());notified.set(true);}}
  private void append(String text){if(output.length()<64000){if(!output.isEmpty())output.append("\n\n");output.append(text,0,Math.min(text.length(),64000-output.length()));}}
  public void cancel(){if(!stopped.compareAndSet(false,true))return;state=AgentState.ERROR;Thread running=worker;if(running!=null)running.interrupt();if(traceEmitter!=null)traceEmitter.complete();}
- public String run(String prompt){start(prompt);try{for(int i=0;i<maxSteps&&state==AgentState.RUNNING&&!stopped.get();i++){currentStep=i+1;append("Step "+currentStep+": "+step());}terminalStatus=stopped.get()?"INTERRUPTED":state==AgentState.FINISHED?"SUCCEEDED":"LIMIT_REACHED";state=AgentState.FINISHED;notifyFinished();return output.toString();}catch(Exception e){state=AgentState.ERROR;terminalStatus="FAILED";try{notifyFinished();}catch(Exception ignored){}return "执行未完成，请检查任务状态";}finally{cleanup();settled.run();}}
+ public String run(String prompt){start(prompt);try{for(int i=0;i<maxSteps&&state==AgentState.RUNNING&&!stopped.get();i++){currentStep=i+1;append("Step "+currentStep+": "+step());}terminalStatus=stopped.get()?"INTERRUPTED":state==AgentState.FINISHED?"SUCCEEDED":"LIMIT_REACHED";state=AgentState.FINISHED;notifyFinished();return output.toString();}catch(Exception e){state=AgentState.ERROR;terminalStatus="FAILED";if(e instanceof com.yangbin.yangbinaiagent.security.PiiGuardService.BlockedException)append(com.yangbin.yangbinaiagent.security.PiiGuardService.BLOCKED_MESSAGE);try{notifyFinished();}catch(Exception ignored){}if(e instanceof com.yangbin.yangbinaiagent.security.PiiGuardService.BlockedException)return com.yangbin.yangbinaiagent.security.PiiGuardService.BLOCKED_MESSAGE;return "执行未完成，请检查任务状态";}finally{cleanup();settled.run();}}
  protected long streamTimeoutMillis(){return 300000L;}
- protected SseEmitter streamEmitter(long timeout){return new SseEmitter(timeout);}
+ /** Declare UTF-8 on the actual emitter response; MVC produces alone does not set emitter headers. */
+ public static SseEmitter utf8Emitter(long timeout){return new SseEmitter(timeout){
+  @Override protected void extendResponse(org.springframework.http.server.ServerHttpResponse response){
+   super.extendResponse(response);response.getHeaders().setContentType(new org.springframework.http.MediaType("text","event-stream",java.nio.charset.StandardCharsets.UTF_8));
+  }
+ };}
+ protected SseEmitter streamEmitter(long timeout){return utf8Emitter(timeout);}
  private static void emit(SseEmitter emitter,Object data,boolean durable,AtomicBoolean detached)throws java.io.IOException {
   if(detached.get())return;
   try{if(data instanceof SseEmitter.SseEventBuilder event)emitter.send(event);else emitter.send(data);}
@@ -57,7 +63,7 @@ public abstract class BaseAgent {
    if(stopped.get())throw new InterruptedException();terminalStatus=state==AgentState.FINISHED?"SUCCEEDED":"LIMIT_REACHED";state=AgentState.FINISHED;
    if(terminalStatus.equals("LIMIT_REACHED"))emit(emitter,"执行已停止：达到步骤上限，请检查结果后继续。",durable,detached);
    notifyFinished();emit(emitter,"[DONE]",durable,detached);emitter.complete();
-   }catch(Exception e){state=AgentState.ERROR;terminalStatus=stopped.get()||e instanceof InterruptedException?"INTERRUPTED":"FAILED";try{notifyFinished();}catch(Exception persistence){log.warn("agent_persistence_failed type={}",persistence.getClass().getSimpleName());}log.warn("agent_failed type={} step={}",e.getClass().getSimpleName(),currentStep);try{emit(emitter,SseEmitter.event().name("failure").data("任务未完成或状态未能保存，请查看历史状态；不会自动重试。"),durable,detached);emitter.complete();}catch(Exception ignored){}}
+   }catch(Exception e){state=AgentState.ERROR;terminalStatus=stopped.get()||e instanceof InterruptedException?"INTERRUPTED":"FAILED";if(e instanceof com.yangbin.yangbinaiagent.security.PiiGuardService.BlockedException)append(com.yangbin.yangbinaiagent.security.PiiGuardService.BLOCKED_MESSAGE);try{notifyFinished();}catch(Exception persistence){log.warn("agent_persistence_failed type={}",persistence.getClass().getSimpleName());}log.warn("agent_failed type={} step={}",e.getClass().getSimpleName(),currentStep);try{emit(emitter,SseEmitter.event().name("failure").data(e instanceof com.yangbin.yangbinaiagent.security.PiiGuardService.BlockedException?com.yangbin.yangbinaiagent.security.PiiGuardService.BLOCKED_MESSAGE:"任务未完成或状态未能保存，请查看历史状态；不会自动重试。"),durable,detached);emitter.complete();}catch(Exception ignored){}}
    finally{if(deadline!=null)deadline.interrupt();worker=null;cleanup();settled.run();}
   }return null;});
   try{WORKERS.execute(future);}catch(RejectedExecutionException e){if(deadline!=null)deadline.interrupt();terminalStatus="FAILED";state=AgentState.ERROR;try{notifyFinished();}finally{settled.run();}throw new IllegalStateException("执行队列已满，请稍后再试");}return emitter;

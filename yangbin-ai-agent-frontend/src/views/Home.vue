@@ -9,6 +9,11 @@
     </div>
 
     <div class="apps-container">
+      <a href="/demo" class="app-card">
+        <div class="app-icon robot-icon">▶</div>
+        <div class="app-info"><div class="app-title">免登录交互演示</div><div class="app-desc">3 分钟看懂级联修复、记忆与评测门禁</div></div>
+        <div class="app-button">开始演示 →</div>
+      </a>
       <RouterLink to="/skills" class="app-card">
         <div class="card-glow"></div><div class="app-icon robot-icon">✦</div>
         <div class="app-info"><div class="app-title">技能中心</div><div class="app-desc">保存你的规划方法，组合知识检索与 PDF 导出能力</div></div>

@@ -17,7 +17,7 @@ class PublicGatewayConfigTest(unittest.TestCase):
         (self.root / 'tmp/auth').mkdir(parents=True)
         (self.root / 'tmp/auth/accounts.sqlite').touch()
         (self.root / 'secrets.json').write_text(json.dumps({'env': {
-            'INTERNAL_API_TOKEN': 'test-private-value', 'PUBLIC_BIND': '172.16.1.2',
+            'INTERNAL_API_TOKEN': 'test-private-value', 'PUBLIC_BIND': '192.0.2.2',
             'PUBLIC_PORT': '18825', 'SESSION_COOKIE_SECURE': 'false'}}))
 
     def config(self, origin='https://www.yangbinai.homes', port=18826):

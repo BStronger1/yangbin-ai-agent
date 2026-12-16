@@ -5,11 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { LocalToolRuntime } from '../src/local-tools.mjs';
 import { RepairVerification } from '../src/repair-verification.mjs';
+const waitFor = async predicate => { for(let n=0;n<1000;n++){const found=predicate();if(found)return found;await new Promise(resolve=>setTimeout(resolve,2));}assert.fail('Timed out waiting for local policy/approval I/O'); };
 
 async function fixture(t, extra = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'local-tools-'));
   const events = [], abort = new AbortController();
-  const tools = new LocalToolRuntime({ workspace: root, emit:e=>events.push(e), signal:abort.signal, ...extra });
+  const tools = new LocalToolRuntime({ workspace: root, emit:e=>{
+    events.push(e);
+    if(e.type==='local_fs' && ['policy_snapshot','policy_prepare'].includes(e.operation))queueMicrotask(()=>tools.localResult({requestId:e.requestId,ok:true,output:JSON.stringify(e.operation==='policy_snapshot'?{version:1,missing:true}:{version:1,bytesWritten:Buffer.byteLength(e.arguments.arguments.content || e.arguments.arguments.newText || ''),beforeHash:null})}));
+  }, signal:abort.signal, ...extra });
   t.after(async()=>{tools.cancel();await fs.rm(root,{recursive:true,force:true});});
   return { tools, root, events, abort };
 }
@@ -55,14 +59,14 @@ test('local init pings browser; read pages remote content and never falls back t
 test('local write approval precedes browser request; refusal never sends mutation',async t=>{
   const {tools,events}=await fixture(t);
   const promise=tools.execute('write',{path:'a.txt',content:'new'});
-  const approval=events.find(e=>e.type==='approval_required');assert.ok(approval);assert.equal(events.some(e=>e.type==='local_fs'),false);
-  tools.approve(approval.approvalId,false);await assert.rejects(promise,/rejected/);assert.equal(events.some(e=>e.type==='local_fs'),false);
+  const approval=await waitFor(()=>events.find(e=>e.type==='approval_required'));assert.ok(approval);assert.equal(events.some(e=>e.type==='local_fs' && e.operation==='write'),false);
+  tools.approve(approval.approvalId,false);await assert.rejects(promise,/rejected/);assert.equal(events.some(e=>e.type==='local_fs' && e.operation==='write'),false);
 });
 test('approved local write is single request and duplicate result has no effect',async t=>{
   const {tools,events}=await fixture(t);
   const promise=tools.execute('write',{path:'a.txt',content:'new'});
-  tools.approve(events.at(-1).approvalId,true);await new Promise(r=>setTimeout(r,0));
-  const request=events.at(-1);assert.equal(request.type,'local_fs');
+  const approval=await waitFor(()=>events.find(e=>e.type==='approval_required'));tools.approve(approval.approvalId,true);
+  const request=await waitFor(()=>events.find(e=>e.type==='local_fs' && e.operation==='write'));assert.equal(request.type,'local_fs');
   assert.equal(tools.localResult({requestId:request.requestId,ok:true,output:'Wrote a.txt'}),true);
   await promise;assert.equal(tools.localResult({requestId:request.requestId,ok:true,output:'again'}),false);
 });
@@ -79,9 +83,9 @@ test('local shell remains refused',async t=>{
 test('explicit allow automatically dispatches files and processes without approvals',async t=>{
  const {tools,events}=await fixture(t,{approvalMode:'allow'});tools.localProcesses=true;
  for(const name of ['read','write','edit','start','preview','stop','process_status']){
+  const offset=events.length;
   const result=tools.execute(name,{path:'a',content:'x',command:'test',id:'job'});
-  await new Promise(r=>setTimeout(r,0));
-  const request=events.findLast(e=>e.type==='local_fs');assert.equal(request.operation,name);
+  const request=await waitFor(()=>events.slice(offset).find(e=>e.type==='local_fs' && e.operation===name));assert.equal(request.operation,name);
   tools.localResult({requestId:request.requestId,ok:true,output:'ok'});await result;
  }
  assert.equal(events.some(e=>e.type==='approval_required'),false);

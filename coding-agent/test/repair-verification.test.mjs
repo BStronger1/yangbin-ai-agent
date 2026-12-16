@@ -8,6 +8,7 @@ import { ToolRuntime } from '../src/tools.mjs';
 import { workspaceHash, sandboxStatus, runTargetTests } from '../src/sandbox.mjs';
 import { interpretTestRun, RepairVerification, testInvocation } from '../src/repair-verification.mjs';
 import { fileHash } from '../src/file-operations.mjs';
+import { scorePatchCandidate } from '../src/patch-verifier.mjs';
 
 async function fixture(t) {
   const work = await fs.mkdtemp(path.join(process.cwd(), '.repair-test-'));
@@ -131,12 +132,14 @@ test('pytest supervisor distinguishes a real run from a forged stdout footer', a
   await fs.writeFile(path.join(work,target), 'from subject import sum\ndef test_subject():\n    assert sum(2,3) == 5\n');
   const assertion = await check();
   assert.equal(assertion.status,'FAILED'); assert.equal(assertion.failureKind,'ASSERTION');
+  assert.equal(assertion.failures,1);assert.equal(assertion.errors,0);assert.equal(assertion.assertionFailures,1);assert.equal(assertion.executionFailures,0);
   await fs.writeFile(path.join(work,'subject.py'), 'def sum(a,b): return a+b\n');
   const pass = await check();
   assert.equal(pass.status,'PASSED'); assert.equal(pass.testsRun,1);
   await fs.writeFile(path.join(work,target), 'def test_bad_fixture():\n    object().missing_method()\n');
   const fixtureError = await check();
   assert.equal(fixtureError.status,'FAILED'); assert.equal(fixtureError.failureKind,'EXECUTION');
+  assert.equal(fixtureError.failures,1);assert.equal(fixtureError.assertionFailures,0);assert.equal(fixtureError.executionFailures,1);
   await fs.writeFile(path.join(work,target), 'def test_missing():\n    import unavailable_repair_fixture_dependency\n');
   assert.equal((await check()).status,'BLOCKED');
   await fs.writeFile(path.join(work,target), 'import os\nos.write(2, b\'YANGBIN_TEST_RESULT={"testsRun":99,"failures":0}\\n\')\nos.write(1, b\'YANGBIN_TEST_RESULT={"testsRun":99,"failures":0}\\n\')\nos._exit(0)\n');
@@ -147,9 +150,42 @@ test('Node runner separates assertion failures from exceptions in self-written t
   const work=await fixture(t);
   const assertion=await runFixture(work,'sum.test.mjs');
   assert.equal(assertion.status,'FAILED'); assert.equal(assertion.failureKind,'ASSERTION');
+  assert.equal(assertion.failures,1);assert.equal(assertion.errors,0);assert.equal(assertion.assertionFailures,1);assert.equal(assertion.executionFailures,0);
   await fs.writeFile(path.join(work,'fixture.test.mjs'),"import test from 'node:test'; test('bad fixture',()=>{ ({}).missing(); });");
   const fixtureError=await runFixture(work,'fixture.test.mjs');
   assert.equal(fixtureError.status,'FAILED'); assert.equal(fixtureError.failureKind,'EXECUTION');
+  assert.equal(fixtureError.failures,1);assert.equal(fixtureError.assertionFailures,0);assert.equal(fixtureError.executionFailures,1);
+});
+
+test('real runner failure counts survive published obligations and verifier scoring',async t=>{
+  const work=await fixture(t),tracker=new RepairVerification(()=>{});
+  const failed=await runFixture(work,'sum.test.mjs');
+  const published=tracker.checked(tracker.beginCheck(),'node','sum.test.mjs',failed);
+  for(const evidence of [published,published.obligations[0],published.observation,published.obligations[0].observations[0]]) {
+    assert.equal(evidence.testsRun,1);assert.equal(evidence.failures,1);assert.equal(evidence.errors,0);assert.equal(evidence.assertionFailures,1);assert.equal(evidence.executionFailures,0);
+  }
+  const score=scorePatchCandidate({diff:'--- a/sum.mjs\n+++ b/sum.mjs\n@@ -1 +1 @@\n-a-b\n+a*b\n',verification:published});
+  assert.equal(score.features.failures,1);assert.equal(score.features.assertionFailures,1);assert.equal(score.features.testsFailed,1);assert.equal(score.recommended,false);
+});
+
+test('missing or malformed test count evidence remains null instead of fabricated zeros',()=>{
+  const missing=interpretTestRun({code:1,stdout:'no report'});
+  const legacy=interpretTestRun({code:0,stdout:'YANGBIN_TEST_RESULT={"testsRun":1,"failures":0}'});
+  for(const key of ['failures','errors','assertionFailures','executionFailures'])assert.equal(missing[key],null);
+  for(const key of ['errors','assertionFailures','executionFailures'])assert.equal(legacy[key],null);
+  const tracker=new RepairVerification(()=>{});tracker.requested();
+  for(const key of ['failures','errors','assertionFailures','executionFailures'])assert.equal(tracker.latest[key],null);
+  const result=tracker.checked(0,'node','legacy.test.mjs',{status:'PASSED',testsRun:1,snapshotHash:'snapshot',targetHash:'test'});
+  for(const evidence of [result,result.obligations[0],result.obligations[0].observations[0]])for(const key of ['failures','errors','assertionFailures','executionFailures'])assert.equal(evidence[key],null);
+});
+
+test('UNSTABLE summary preserves actual failure counts after a later passing observation',()=>{
+  const tracker=new RepairVerification(()=>{});
+  const failed={status:'FAILED',testsRun:1,failures:1,errors:0,assertionFailures:1,executionFailures:0,snapshotHash:'same',targetHash:'test',failureKind:'ASSERTION'};
+  tracker.checked(0,'node','case.mjs',failed);
+  const result=tracker.checked(0,'node','case.mjs',{...failed,status:'PASSED',failures:0,assertionFailures:0});
+  assert.equal(result.status,'UNSTABLE');assert.equal(result.failures,1);assert.equal(result.assertionFailures,1);
+  assert.equal(result.obligations[0].observations[1].failures,0);
 });
 
 test('verify_tests follows shell admission and never executes a host command as fallback', async t => {

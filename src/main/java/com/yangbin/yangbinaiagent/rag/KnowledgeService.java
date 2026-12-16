@@ -62,6 +62,26 @@ public class KnowledgeService {
         }
         }catch(RuntimeException failure){recordRetrieval(owner,selectedMode,started,0,"FAILED");throw failure;}
     }
+    /** No caller-selected owner. Empty means the caller must use the local lexical index. */
+    public Optional<List<HybridRetrievalEngine.SearchHit>> searchCodingHybrid(String query,int topK,String modalityFilter) {
+        String owner=UserContext.current().id();
+        validate(query,owner);
+        if(topK<1||topK>10)throw new IllegalArgumentException("Invalid coding topK");
+        String modality=HybridRetrievalEngine.normalizeModalityFilter(modalityFilter);
+        if(store==null||engine==null||!engine.hasIndexedChunks())return Optional.empty();
+        synchronized(store){
+            List<Document> candidates;
+            try {
+                candidates=dense(query,owner,12,modality).stream()
+                    .filter(d->HybridRetrievalEngine.matchesModality(d,modality)).toList();
+            } catch(RuntimeException unavailable) {
+                return Optional.empty();
+            }
+            // Do not report RRF or run a reranker on a lexical-only result.
+            if(candidates.isEmpty())return Optional.empty();
+            return Optional.of(engine.search(query,owner,topK,HybridRetrievalEngine.Mode.HYBRID_RRF_RERANK,candidates,modality));
+        }
+    }
     private void recordRetrieval(String owner,String mode,long started,int hitCount,String status){
         if(traceStore==null)return;
         long duration=Math.max(0,(System.nanoTime()-started)/1_000_000);

@@ -48,6 +48,15 @@ class AssistantHttpEndToEndTest {
    JsonNode input=JSON.readTree(e.getRequestBody());CALLS.add(input);
    if(!e.getRequestURI().getPath().equals("/v1/chat/completions"))throw new IOException("Unexpected fixture provider route");
    if(CALLS.size()==1){ENTERED.countDown();try{if(!RELEASE.await(15,TimeUnit.SECONDS))throw new IOException("Fixture release timed out");}catch(InterruptedException x){Thread.currentThread().interrupt();throw new IOException(x);}}
+   if(input.path("stream").asBoolean()){
+    e.getResponseHeaders().set("Content-Type","text/event-stream");e.sendResponseHeaders(200,0);
+    for(String text:List.of("HTTP合成成果：","仅使用测试材料。")){
+     String chunk=JSON.writeValueAsString(Map.of("id","fixture-"+CALLS.size(),"object","chat.completion.chunk","created",1,"model","assistant-http-fixture",
+      "choices",List.of(Map.of("index",0,"delta",Map.of("role","assistant","content",text)))));
+     e.getResponseBody().write(("data: "+chunk+"\n\n").getBytes(StandardCharsets.UTF_8));e.getResponseBody().flush();
+    }
+    e.getResponseBody().write("data: [DONE]\n\n".getBytes(StandardCharsets.UTF_8));return;
+   }
    byte[] bytes=JSON.writeValueAsBytes(Map.of("id","fixture-"+CALLS.size(),"object","chat.completion","created",1,"model","assistant-http-fixture",
     "choices",List.of(Map.of("index",0,"message",Map.of("role","assistant","content","HTTP合成成果：仅使用测试材料。"),"finish_reason","stop")),
     "usage",Map.of("prompt_tokens",10,"completion_tokens",5,"total_tokens",15)));

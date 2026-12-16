@@ -1,4 +1,5 @@
 <script setup>
+import { useTurnInspector } from '../composables/workspaceTools'
 import { LocalRunner } from '../local-runner'
 import { isDesktop, supportsProjectDirectory, chooseProjectDirectory, projectDirectory, saveProjectHandle, restoreProjectHandle, desktopProcesses, authorizeDesktopTask } from '../desktop-directory'
 
@@ -10,6 +11,8 @@ import StudioIcon from '../components/StudioIcon.vue'
 import ReplyMarkdown from '../components/ReplyMarkdown.vue'
 import ReasoningEffort from '../components/ReasoningEffort.vue'
 import CodingTurn from '../components/CodingTurn.vue'
+import { externalMcpApproval } from '../external-mcp-display'
+import CodingVerifierCard from '../components/CodingVerifierCard.vue'
 import VisionAttachmentHint from '../components/VisionAttachmentHint.vue'
 import { clipboardImages, supportsVision } from '../vision'
 import CodingRecovery from '../components/CodingRecovery.vue'
@@ -44,7 +47,7 @@ let restoringWorkspace = false, workspaceAccount = auth.user?.id || auth.user?.u
 function saveWorkspace() { clearTimeout(draftTimer); if (restoringWorkspace || loading.value || mode.value !== 'work') return; writeWorkspace('coding', codingDraftKey(), draft.value, workspaceAccount); writeWorkspace('coding', 'layout', { files: filePanel.value }, workspaceAccount); writeWorkspace('coding', 'project', projectId.value, workspaceAccount) }
 function restoreWorkspace() { restoringWorkspace = true; draft.value = pending.value?.prompt || readWorkspace('coding', codingDraftKey(), ''); filePanel.value = readWorkspace('coding', 'layout', { files: false }).files === true; restoringWorkspace = false }
 const projects = ref([]), sessions = ref([]), session = ref(null), capabilities = ref(null)
-const memoryOpen = ref(false)
+const memoryOpen = ref(false), startOnGraph = ref(false)
 // A handoff is already persisted before navigation. Show that draft on the
 // first render instead of waiting for unrelated capability/catalog requests.
 const projectId = ref(''), draft = ref(mode.value === 'work' && !route.query.session ? readWorkspace('coding', 'draft:new', '') : ''), error = ref(''), busy = ref(false), loading = ref(true)
@@ -125,6 +128,8 @@ const selectedEfforts = ref({work:'',chat:''})
 const modelPickerOpen = ref(false), modelsLoading = ref(true), modelsError = ref(''), capabilitiesLoading = ref(false)
 const capabilitiesModelId = ref(''), chatModelSnapshot = ref(null)
 let pollTimer = null, source = null, generation = 0, disposed = false, capabilityGeneration = 0, modelGeneration = 0, refreshInFlight = false, chatRecoveryGeneration = 0
+let workSource = null, workStreamTimer = null, workStreamKey = '', failedStreamKey = ''
+const workConnection = ref('')
 const policies = [
   { id: 'ask', label: '始终询问', detail: '每次调用工具前都需要确认' },
   { id: 'on-risk', label: '按需确认', detail: '修改文件和运行命令时确认' },
@@ -132,6 +137,20 @@ const policies = [
 ]
 const policyLabel = computed(() => policies.find(item => item.id === policy.value)?.label || '按需确认')
 const selectedProject = computed(() => projects.value.find(item => item.id === (session.value?.projectId || projectId.value)))
+const projectCandidateCount = computed(() => {
+  const candidates = new Set()
+  const project = selectedProject.value?.id
+  for (const item of [session.value, ...sessions.value.filter(item => item.id !== session.value?.id)]) {
+    if (!item || !project || item.projectId !== project) continue
+    for (const turn of item.turns || []) {
+      if (turn.candidateUnavailable || turn.verifierScore?.features?.snapshotUnavailable > 0 || ['RUNNING', 'QUEUED', 'WAITING_APPROVAL'].includes(turn.status)) continue
+      // Every new completed turn is scored, including empty patches. Only a sealed
+      // candidate gets an ID; older PROPOSE_PATCH history predates both fields.
+      if (turn.candidateId || (!turn.verifierScore && turn.workPurpose === 'PROPOSE_PATCH')) candidates.add(item.id + ':' + turn.id)
+    }
+  }
+  return candidates.size
+})
 const recoveryReady=ref(false)
 const recoveryNeeded=computed(() => [session.value, ...sessions.value.filter(s => s.id !== session.value?.id)].some(s => s && s.projectId === selectedProject.value?.id && s.turns?.some(t => t.recoveryRequired)))
 watch([recoveryNeeded, () => selectedProject.value?.id], () => { recoveryReady.value=false })
@@ -305,11 +324,15 @@ useOverlay(() => pendingApprovals.value.length > 0 && !approvalsHidden.value, ap
 watch(() => pendingApprovals.value.map(a => a.approvalId).join(','), () => { approvalsHidden.value = false })
 const turns = computed(() => {
   const grouped = new Map()
+  const policyApprovals = new Set((session.value?.events || []).filter(event => event.policyApproval?.code === 'POLICY_APPROVAL_REQUIRED').map(event => event.approvalId))
   for (const event of session.value?.events || []) {
     if (!grouped.has(event.turnId)) grouped.set(event.turnId, { text: [], events: [], teamEvents: [], visualChecks: [] })
     const group = grouped.get(event.turnId)
     if (event.type === 'text_delta') group.text.push(event.delta ?? event.text ?? '')
     else if (['tool_start', 'tool_end', 'error'].includes(event.type)) group.events.push(event)
+    else if (event.type === 'tool_settlement' && (event.policyViolation || String(event.errorCode || '').startsWith('POLICY_'))) group.events.push(event)
+    else if (['approval_required', 'approval_resolved'].includes(event.type) && policyApprovals.has(event.approvalId)) group.events.push(event)
+    else if (event.toolName === 'external_mcp_call' && ['approval_required', 'approval_resolved'].includes(event.type)) group.events.push(event)
     else if (['task', 'team'].includes(event.type)) group.teamEvents.push(event)
     else if (event.type === 'repair_verification') group.verification = event
     else if (event.type === 'visual_check') group.visualChecks.push(event)
@@ -325,6 +348,7 @@ const turns = computed(() => {
     return { ...turn, text: group?.text.join('') || '', events: group?.events || [], teamEvents: group?.teamEvents || [], visualChecks: group?.visualChecks || [], verification: group?.verification, attemptMessage:group?.attemptMessage }
   })
 })
+useTurnInspector('Coding Agent', () => turns.value.at(-1))
 const suggestions = computed(() => mode.value === 'chat' ? [
   { icon: 'bulb', title: '一起拆解一个问题', prompt: '请和我一起拆解这个问题，先帮我明确目标和需要的信息：' },
   { icon: 'notes', title: '整理思路与行动计划', prompt: '请把下面的想法整理成清晰的行动计划：' }
@@ -378,6 +402,12 @@ function clearPendingIfAccepted() {
 }
 async function scrollBottom(force = false) { const area = conversation.value; const near = !area || area.scrollHeight - area.scrollTop - area.clientHeight < 130; await nextTick(); if (pageVisible.value && conversation.value && (force || near)) conversation.value.scrollTop = conversation.value.scrollHeight }
 function applySession(value) {
+  const previous = session.value
+  if (previous?.id === value.id) {
+    if ((value.revision || 0) < (previous.revision || 0) || (value.events?.at(-1)?.seq || 0) < (previous.events?.at(-1)?.seq || 0)) return
+    const last = previous.turns?.at(-1), next = value.turns?.at(-1)
+    if (last?.id === next?.id && !isActiveSession(last?.status) && isActiveSession(next?.status)) return
+  }
   session.value = value
   writeWorkspace('coding', 'last', { session: value.id })
   projectId.value = value.projectId
@@ -390,7 +420,54 @@ function applySession(value) {
   scrollBottom()
 }
 function stopPoll() { clearTimeout(pollTimer); pollTimer = null }
-function schedulePoll() { stopPoll(); if (!disposed && session.value && workRunning.value) pollTimer = setTimeout(refreshSession, 1200) }
+function closeWorkStream() { workSource?.close(); workSource = null; clearTimeout(workStreamTimer); workStreamTimer = null; workStreamKey = '' }
+function subscribeWork() {
+  const current = session.value, turn = current?.turns?.at(-1), token = generation, owner = ownerId()
+  if (disposed || mode.value !== 'work' || !workRunning.value || !turn) { closeWorkStream(); return }
+  const key = current.projectId + ':' + turn.id
+  if (workStreamKey === key || failedStreamKey === key) return
+  closeWorkStream()
+  if (typeof EventSource !== 'function') { failedStreamKey = key; return }
+  const stream = new EventSource('/api/ai/coding/projects/' + encodeURIComponent(current.projectId) + '/turns/' + encodeURIComponent(turn.id) + '/events')
+  workSource = stream; workStreamKey = key
+  const valid = () => !disposed && token === generation && owner === ownerId() && workSource === stream && session.value?.id === current.id
+  const fallback = () => {
+    if (!valid()) return
+    failedStreamKey = key; closeWorkStream(); workConnection.value = '实时连接暂时中断，已切换为自动刷新。'; schedulePoll()
+  }
+  workStreamTimer = setTimeout(fallback, 3000)
+  stream.onopen = () => { if (valid()) { clearTimeout(workStreamTimer); workConnection.value = ''; schedulePoll() } }
+  stream.addEventListener('turn_event', event => {
+    if (!valid()) return
+    try {
+      const value = JSON.parse(event.data), previous = session.value.events || [], after = previous.at(-1)?.seq || 0
+      if (value.turnId !== turn.id || !Number.isSafeInteger(value.seq)) return
+      if (value.seq <= after) return
+      if (value.seq !== after + 1) { void refreshSession(); return }
+      session.value = { ...session.value, events: [...previous, value] }; scrollBottom(); void pumpLocalFiles()
+    } catch { fallback() }
+  })
+  stream.addEventListener('turn_state', event => {
+    if (!valid()) return
+    try {
+      const value = JSON.parse(event.data)
+      if (value.id !== turn.id || (value.projectId && value.projectId !== current.projectId) || (value.sessionId && value.sessionId !== current.id)) return
+      const previous = session.value, previousTurn = previous.turns.find(item => item.id === turn.id)
+      if (!isActiveSession(previousTurn?.status) && isActiveSession(value.status)) return
+      const { events: initialEvents, initial, sessionId: ignoredSession, projectId: ignoredProject, ...updatedTurn } = value
+      const events = new Map((previous.events || []).map(item => [item.seq, item]))
+      if (initial && Array.isArray(initialEvents)) for (const item of initialEvents) if (item.turnId === turn.id && Number.isSafeInteger(item.seq)) events.set(item.seq, item)
+      applySession({ ...previous, status: value.status, revision: Math.max(previous.revision || 0, value.revision || 0), turns: previous.turns.map(item => item.id === turn.id ? { ...item, ...updatedTurn } : item), events: [...events.values()].sort((a, b) => a.seq - b.seq) })
+      void pumpLocalFiles()
+    } catch { fallback() }
+  })
+  stream.addEventListener('done', () => { if (valid()) { closeWorkStream(); workConnection.value = ''; void refreshSession() } })
+  stream.onerror = fallback
+}
+function schedulePoll() {
+  stopPoll(); subscribeWork()
+  if (!disposed && session.value && workRunning.value && (!workSource || isLocal.value)) pollTimer = setTimeout(refreshSession, 1200)
+}
 async function refreshSession() {
   const current = session.value?.id, token = generation
   if (!current || refreshInFlight) return
@@ -412,7 +489,7 @@ async function refreshSession() {
 async function loadHistory() { const owner = auth.user?.id || auth.user?.username; const value = await codingApi.sessions(); if (!disposed && owner === (auth.user?.id || auth.user?.username)) sessions.value = value }
 async function loadSession(sessionId) {
   clearImages()
-  saveWorkspace(); restoringWorkspace = true; const token = ++generation; stopPoll(); busy.value = false; session.value = null; pending.value = null; openedFile.value = null; changes.value = []; files.value = []; filePanel.value = false; fileEditing.value = false; fileContent.value = ''; error.value = ''; draft.value = ''
+  saveWorkspace(); restoringWorkspace = true; const token = ++generation; stopPoll(); closeWorkStream(); failedStreamKey = ''; workConnection.value = ''; busy.value = false; session.value = null; pending.value = null; openedFile.value = null; changes.value = []; files.value = []; filePanel.value = false; fileEditing.value = false; fileContent.value = ''; error.value = ''; draft.value = ''
   if (!sessionId) { writeWorkspace('coding', 'last', null); restoreWorkspace(); return }
   loading.value = true
   try {
@@ -621,10 +698,19 @@ watch(() => [liveRoute.path, liveRoute.query], ([path, query], [previousPath]) =
   }
   route.query = { ...query }
 }, { flush: 'sync' })
+watch([pageVisible, () => liveRoute.query.panel, loading, projectId], ([visible, panel, busy, project]) => {
+  if (!visible || panel !== 'memory' || busy || !project || mode.value !== 'work') return
+  startOnGraph.value = true
+  memoryOpen.value = true
+  const query = { ...liveRoute.query }
+  delete query.panel
+  void replaceWorkspaceRoute(query)
+}, { immediate: true })
+watch(memoryOpen, open => { if (!open) startOnGraph.value = false })
 watch(() => route.query.chat, value => { if (mode.value !== 'chat' || value === chatId.value) return; closeChat(); if (typeof value === 'string') openChat(value); else { generation++; chatId.value = ''; chatMessages.value = []; chatEvents.value = [] } })
 watch(() => route.query.session, value => { if (value !== session.value?.id) loadSession(typeof value === 'string' ? value : null) })
-watch(() => mode.value, () => { clearImages(); modelPickerOpen.value = false; generation++; closeChat(); chatMessages.value = []; chatEvents.value = []; chatId.value=''; chatHistory.value=[]; draft.value = ''; policyOpen.value = false; error.value = ''; filePanel.value = false; if (mode.value === 'chat') { stopPoll(); session.value = null; pending.value = null } else refreshCapabilities() })
-watch(() => auth.user?.id || auth.user?.username, (_, previousOwner) => { clearImages(); disconnectLocal(); saveWorkspace(); restoringWorkspace = true; workspaceAccount = auth.user?.id || auth.user?.username; for (const currentMode of ['work','chat']) { try { sessionStorage.removeItem(modelPreferenceKey(previousOwner, currentMode)) } catch {} } modelGeneration++; capabilityGeneration++; modelPickerOpen.value = false; modelCatalog.value = { profiles: [], providers: [], defaultModelId: 'system' }; selectedModels.value = { work: 'system', chat: 'system' }; selectedEfforts.value={work:'',chat:''}; executionMode.value='auto'; chatModelSnapshot.value = null; capabilitiesModelId.value = ''; generation++; busy.value = false; fileSaving.value = false; closeChat(); stopPoll(); session.value = null; sessions.value = []; projects.value = []; draft.value = ''; pending.value = null; chatMessages.value = []; chatEvents.value = []; chatId.value=''; chatHistory.value=[]; projectId.value = ''; projectName.value = ''; openedFile.value = null; files.value = []; changes.value = []; filePanel.value = false; fileEditing.value = false; fileContent.value = ''; projectOpen.value = false; historyOpen.value = false; policyOpen.value = false; capabilities.value = null; restoringWorkspace = false })
+watch(() => mode.value, () => { clearImages(); modelPickerOpen.value = false; generation++; closeChat(); chatMessages.value = []; chatEvents.value = []; chatId.value=''; chatHistory.value=[]; draft.value = ''; policyOpen.value = false; error.value = ''; filePanel.value = false; if (mode.value === 'chat') { closeWorkStream(); stopPoll(); session.value = null; pending.value = null } else refreshCapabilities() })
+watch(() => auth.user?.id || auth.user?.username, (_, previousOwner) => { clearImages(); disconnectLocal(); saveWorkspace(); restoringWorkspace = true; workspaceAccount = auth.user?.id || auth.user?.username; for (const currentMode of ['work','chat']) { try { sessionStorage.removeItem(modelPreferenceKey(previousOwner, currentMode)) } catch {} } modelGeneration++; capabilityGeneration++; modelPickerOpen.value = false; modelCatalog.value = { profiles: [], providers: [], defaultModelId: 'system' }; selectedModels.value = { work: 'system', chat: 'system' }; selectedEfforts.value={work:'',chat:''}; executionMode.value='auto'; chatModelSnapshot.value = null; capabilitiesModelId.value = ''; generation++; busy.value = false; fileSaving.value = false; closeChat(); closeWorkStream(); stopPoll(); session.value = null; sessions.value = []; projects.value = []; draft.value = ''; pending.value = null; chatMessages.value = []; chatEvents.value = []; chatId.value=''; chatHistory.value=[]; projectId.value = ''; projectName.value = ''; openedFile.value = null; files.value = []; changes.value = []; filePanel.value = false; fileEditing.value = false; fileContent.value = ''; projectOpen.value = false; historyOpen.value = false; policyOpen.value = false; capabilities.value = null; restoringWorkspace = false })
 onMounted(async () => {
   const owner = auth.user?.id || auth.user?.username
   const results = await Promise.allSettled([codingApi.capabilities(), codingApi.projects(), codingApi.sessions(), modelApi.list()])
@@ -663,7 +749,7 @@ onActivated(() => {
   if (mode.value === 'chat' && chatRunning.value && !source) void recoverChat()
 })
 onMounted(() => { window.addEventListener('beforeunload', warnLocalClose); document.addEventListener('visibilitychange', saveHiddenDraft); topbarObserver = new ResizeObserver(() => { if (topbar.value) topbarHeight.value = topbar.value.getBoundingClientRect().height }); if (topbar.value) topbarObserver.observe(topbar.value) })
-onBeforeUnmount(() => { clearImages(); topbarObserver?.disconnect(); window.removeEventListener('beforeunload', warnLocalClose); document.removeEventListener('visibilitychange', saveHiddenDraft); disconnectLocal(); saveWorkspace(); disposed = true; modelGeneration++; capabilityGeneration++; generation++; closeChat(); stopPoll() })
+onBeforeUnmount(() => { clearImages(); topbarObserver?.disconnect(); window.removeEventListener('beforeunload', warnLocalClose); document.removeEventListener('visibilitychange', saveHiddenDraft); disconnectLocal(); saveWorkspace(); disposed = true; modelGeneration++; capabilityGeneration++; generation++; closeChat(); closeWorkStream(); stopPoll() })
 </script>
 
 <template>
@@ -672,7 +758,7 @@ onBeforeUnmount(() => { clearImages(); topbarObserver?.disconnect(); window.remo
       <div class="coding-location"><StudioIcon :name="mode === 'work' ? 'layout' : 'chat'" :size="19" /><strong>{{ mode === 'work' ? 'Coding Agent' : '历史智能体对话' }}</strong><span v-if="session" class="coding-project-label">/ {{ selectedProject?.name || '项目' }}</span></div>
       <div class="coding-top-actions"><CodingEditorLink v-if="mode === 'work' && selectedProject" :project="selectedProject" :owner="ownerId()" :directory-name="savedLocalHandle?.name" :desktop-id="savedLocalHandle?.desktop ? savedLocalHandle.id : null" /><button v-if="mode === 'work' && projectId" class="quiet-button" aria-label="项目长期记忆" title="项目长期记忆" @click="memoryOpen = true" data-testid="coding-memory-open"><StudioIcon name="notes" :size="18" /><span>项目记忆</span></button><RouterLink class="quiet-button" to="/governance" aria-label="用量与运行状态" title="用量与运行状态"><StudioIcon name="chart" :size="18" /><span>用量与运行状态</span></RouterLink><button class="quiet-button" :aria-label="mode === 'chat' ? '对话历史' : '历史任务'" title="历史记录" @click="showHistory" data-testid="coding-history"><StudioIcon name="clock" :size="18" /><span>{{ mode === 'chat' ? '对话历史' : '历史任务' }}</span></button><button v-if="mode === 'work' && (session || projectId)" class="quiet-button" aria-label="项目文件" title="项目文件" @click="showFiles" data-testid="coding-files"><StudioIcon name="folder" :size="18" /><span>项目文件</span></button><button v-if="hasContent" class="quiet-button" aria-label="新任务" title="新任务" :disabled="busy" @click="newTask()"><StudioIcon name="plus" :size="18" /><span>新任务</span></button></div>
     </header>
-    <CodingMemory v-if="memoryOpen && mode === 'work' && projectId" :project-id="session?.projectId || projectId" :project-name="selectedProject?.name" :source-session-id="session?.id" :source-turn-id="session?.turns?.at(-1)?.id" @close="memoryOpen = false" />
+    <CodingMemory :start-on-graph="startOnGraph" v-if="memoryOpen && mode === 'work' && projectId" :project-id="session?.projectId || projectId" :project-name="selectedProject?.name" :source-session-id="session?.id" :source-turn-id="session?.turns?.at(-1)?.id" @close="memoryOpen = false" />
     <div v-if="historyOpen" ref="historyPanel" role="dialog" aria-label="任务历史" class="coding-history-panel" data-testid="coding-history-panel"><div class="panel-heading"><h2>{{ mode === 'chat' ? '对话历史' : '工作任务' }}</h2><button class="icon-button" aria-label="关闭历史任务" @click="historyOpen = false"><StudioIcon name="close" :size="18" /></button></div><p v-if="!(mode === 'chat' ? chatHistory : sessions).length" class="muted">开始一个任务后，可以在这里继续。</p><button v-for="item in (mode === 'chat' ? chatHistory : sessions)" :key="item.id" class="history-row" :disabled="running" @click="mode === 'chat' ? openChat(item.id) : openSession(item)"><strong>{{ item.title || '未命名任务' }}</strong><span>{{ statusLabel(item.status) }} · {{ date(item.updatedAt || item.createdAt) }}</span></button><button v-if="mode === 'chat' && chatId && !running" class="quiet-button" @click="deleteChat(chatId)">删除当前对话</button></div>
     <div class="coding-body" :class="{ 'with-files': filePanel }">
       <section ref="conversation" class="coding-conversation" aria-label="任务内容" data-testid="coding-scroll">
@@ -682,15 +768,33 @@ onBeforeUnmount(() => { clearImages(); topbarObserver?.disconnect(); window.remo
           <p v-if="mode === 'chat'" class="coding-service-note">这是旧版智能体对话，保留原有历史和执行方式。<RouterLink to="/assistant?mode=chat">打开通用助手</RouterLink></p>
           <p class="coding-mode-description">{{ mode === 'work' ? '查看文件、修改代码、审阅差异，也可以整理项目研究与技术文档。' : '和 历史智能体对话交流、探索与解决问题。' }}</p>
           <div class="coding-suggestions"><p>为你推荐</p><button v-for="item in suggestions" :key="item.title" @click="draft = item.prompt; promptInput?.focus()"><StudioIcon :name="item.icon" :size="19" /><span>{{ item.title }}</span><StudioIcon name="arrow" :size="16" /></button></div>
+          <CodingVerifierCard v-if="mode === 'work' && projectCandidateCount >= 2" :project-id="selectedProject?.id" :candidate-count="projectCandidateCount" :key="selectedProject?.id" />
           <div v-if="mode === 'work' && sessions.length" class="coding-recent"><div class="recent-heading"><span>最近的编程任务</span><button @click="historyOpen = true">查看全部</button></div><button v-for="item in sessions.slice(0, 3)" :key="item.id" @click="openSession(item)"><span>{{ item.title || '未命名任务' }}</span><small>{{ statusLabel(item.status) }}</small></button></div>
         </div>
         <div v-else class="coding-thread">
           <template v-if="mode === 'work'">
             <div class="thread-heading"><h1>{{ session.title || '工作任务' }}</h1><span class="status-chip" :class="{ running: workRunning }" role="status">{{ session.status === 'SUCCEEDED' && turns.at(-1)?.verification ? '本轮已结束' : statusLabel(session.status) }}</span></div>
             <p v-if="!turns.length" class="muted">工作区已准备好，发送消息开始。</p>
-            <CodingTurn v-for="turn in turns" :key="turn.id" :turn="turn" :local-project="isLocal" :session-id="session.id" :session-status="session.status" :status-text="statusLabel(turn.status)" :model-text="historyModel(turn)" @updated="applySession" />
+            <CodingVerifierCard v-if="projectCandidateCount >= 2" :project-id="selectedProject?.id" :candidate-count="projectCandidateCount" :key="selectedProject?.id" />
+            <CodingTurn :project-id="session.projectId" v-for="turn in turns" :key="turn.id" :turn="turn" :local-project="isLocal" :session-id="session.id" :session-status="session.status" :status-text="statusLabel(turn.status)" :model-text="historyModel(turn)" @updated="applySession" />
             <LocalCandidateReceipts v-if="isLocal" :key="session.id" :session-id="session.id" :directory="localDirectory" :running="workRunning" />
-            <button v-if="pendingApprovals.length && approvalsHidden" class="quiet-button" data-testid="reopen-approvals" @click="approvalsHidden = false">查看待审批操作（{{ pendingApprovals.length }}）</button><div v-if="pendingApprovals.length && !approvalsHidden" ref="approvalPanel" role="region" aria-label="待审批操作"><button class="quiet-button" aria-label="收起审批详情" @click="approvalsHidden = true">收起详情（任务继续等待审批）</button><section v-for="approval in pendingApprovals" :key="approval.approvalId" class="coding-approval" data-testid="coding-approval"><div><StudioIcon name="check" :size="20" /><h2>需要你的确认</h2></div><p>{{ approval.reason || '智能体请求执行以下操作。' }}</p><strong>{{ approval.toolName }}</strong><pre>{{ pretty(approval.arguments) }}</pre><footer><button class="quiet-button" :disabled="busy" @click="decide(approval.approvalId, false)" data-testid="approval-deny">拒绝</button><button class="coding-primary" :disabled="busy" @click="decide(approval.approvalId, true)" data-testid="approval-allow">允许这次操作</button></footer></section></div>
+            <button v-if="pendingApprovals.length && approvalsHidden" class="quiet-button" data-testid="reopen-approvals" @click="approvalsHidden = false">查看待审批操作（{{ pendingApprovals.length }}）</button>
+            <div v-if="pendingApprovals.length && !approvalsHidden" ref="approvalPanel" role="region" aria-label="待审批操作">
+              <button class="quiet-button" aria-label="收起审批详情" @click="approvalsHidden = true">收起详情（任务继续等待审批）</button>
+              <section v-for="approval in pendingApprovals" :key="approval.approvalId" class="coding-approval" data-testid="coding-approval">
+                <div><StudioIcon name="check" :size="20" /><h2>需要你的确认</h2></div>
+                <template v-if="approval.toolName === 'external_mcp_call'">
+                  <p>外部 MCP 工具可能产生外部副作用。仅在确认目标和参数后允许本次调用。</p>
+                  <div class="mcp-approval-target" data-testid="external-mcp-approval">
+                    <p><strong>服务器 ID</strong> {{ externalMcpApproval(approval).serverId }}</p>
+                    <p><strong>工具</strong> {{ externalMcpApproval(approval).toolName }}</p>
+                    <small>参数摘要（已脱敏、已限制长度）</small><pre>{{ externalMcpApproval(approval).summary }}</pre>
+                  </div>
+                </template>
+                <template v-else><p>{{ approval.reason || '智能体请求执行以下操作。' }}</p><strong>{{ approval.toolName }}</strong><pre>{{ pretty(approval.arguments) }}</pre></template>
+                <footer><button class="quiet-button" :disabled="busy" @click="decide(approval.approvalId, false)" data-testid="approval-deny">拒绝</button><button class="coding-primary" :disabled="busy" @click="decide(approval.approvalId, true)" data-testid="approval-allow">允许这次操作</button></footer>
+              </section>
+            </div>
           </template>
           <template v-else><article v-for="message in chatMessages" :key="message.id" class="coding-turn"><div v-if="message.role === 'user'" class="coding-user-message">{{ message.text }}</div><template v-else><div class="coding-agent-label"><span class="agent-mini">✦</span> 历史智能体对话<span class="turn-model">{{ message.modelSnapshot?.model || message.modelSnapshot?.name }}</span></div><ReplyMarkdown v-if="message.text" :text="message.text" /><p v-else-if="chatRunning" class="coding-thinking"><span></span>正在思考…</p></template></article><details v-if="chatEvents.length" class="coding-tool-event"><summary>本轮工具执行记录 · {{ chatEvents.length }}</summary><pre>{{ pretty(chatEvents) }}</pre></details></template>
         </div>
@@ -720,7 +824,7 @@ onBeforeUnmount(() => { clearImages(); topbarObserver?.disconnect(); window.remo
         <label v-if="workTransfer.allowTests && !analysisOnly">必验测试文件（每行一个，可选）<textarea v-model="requiredTestPaths" rows="2" placeholder="tests/test_orders.py"/></label>
         <button type="button" :disabled="busy" @click="revokeGrant">撤销授权</button>
       </section>
-      <p v-if="error" class="coding-error" role="alert">{{ error }} <button v-if="mode === 'work' && session" @click="refreshSession">刷新状态</button></p>
+      <p v-if="workConnection" class="coding-service-note" data-testid="coding-stream-fallback" role="status">{{workConnection}}</p><p v-if="error" class="coding-error" role="alert">{{ error }} <button v-if="mode === 'work' && session" @click="refreshSession">刷新状态</button></p>
       <p v-if="modelsError" class="coding-service-note coding-warning" role="status">{{ modelsError }} <button class="model-note-action" @click="reloadModels()">重试</button></p><p v-if="mode === 'work' && !modelsLoading && !capabilitiesLoading && capabilities && !capabilities.available" class="coding-service-note coding-warning" role="status">{{ capabilities.reason || 'Coding Agent 暂未就绪' }} <button class="model-note-action" :disabled="running || busy || Boolean(pending)" @click="openModelManager">配置模型</button></p>
       <div v-if="mode === 'work'" class="coding-context-info">
         <label v-if="!workTransfer" class="coding-info-text"><input v-model="analysisOnly" type="checkbox" :disabled="running || busy || !!pending"/>本轮只读分析</label>
@@ -767,3 +871,6 @@ onBeforeUnmount(() => { clearImages(); topbarObserver?.disconnect(); window.remo
 
   </main>
 </template>
+<style scoped>
+.mcp-approval-target{display:block;min-width:0;max-width:100%;overflow-wrap:anywhere}.mcp-approval-target p{line-height:1.8}.mcp-approval-target pre{box-sizing:border-box;min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}.mcp-approval-target small{color:var(--yb-text-secondary,#728397)}
+</style>

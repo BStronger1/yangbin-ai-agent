@@ -23,7 +23,7 @@ export default async function* report(events) {
       yield data.name + ': ' + String(data.details?.error?.cause || data.details?.error || 'failed') + '\\n';
     }
   }
-  yield '\\nYANGBIN_TEST_RESULT=' + JSON.stringify({testsRun, failures,assertionFailures,executionFailures,environment:'node/'+process.version+'/'+process.platform+'/'+process.arch}) + '\\n';
+  yield '\\nYANGBIN_TEST_RESULT=' + JSON.stringify({testsRun, failures,errors:0,assertionFailures,executionFailures,environment:'node/'+process.version+'/'+process.platform+'/'+process.arch}) + '\\n';
 }`;
 
 // Isolated supervisor; only it writes stdout. Repository logs go to stderr.
@@ -115,6 +115,10 @@ export function testInvocation(runner, file) {
   return ['python3', '-I', '-B', '-c', pytestDriver, './' + target];
 }
 
+const failureFields = ['failures','errors','assertionFailures','executionFailures'];
+const validCount = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+const failureCounts = value => Object.fromEntries(failureFields.map(key=>[key,validCount(value?.[key])]));
+
 export function interpretTestRun({code, stdout, stderr = ''}) {
   const match = /(?:^|\n)YANGBIN_TEST_RESULT=(\{[^\r\n]*\})\s*$/.exec(stdout);
   const diagnostic = (stderr + '\n' + (match ? stdout.slice(0,match.index) : stdout)).trim().slice(-4500);
@@ -122,7 +126,7 @@ export function interpretTestRun({code, stdout, stderr = ''}) {
   try { counts = match && JSON.parse(match[1]); } catch {}
   if (!counts || !Number.isSafeInteger(counts.testsRun) || counts.testsRun < 0 ||
       !Number.isSafeInteger(counts.failures) || counts.failures < 0) {
-    return {status: 'BLOCKED', exitCode: code, testsRun: null, diagnostic};
+    return {status: 'BLOCKED', exitCode: code, testsRun: null, ...failureCounts(null), diagnostic};
   }
   const {testsRun, failures, errors = 0} = counts;
   let status = 'BLOCKED';
@@ -137,10 +141,10 @@ export function interpretTestRun({code, stdout, stderr = ''}) {
     assertionFailures + executionFailures === failures;
   const failureKind = status!=='FAILED' ? null : !classified ? 'UNKNOWN' :
     assertionFailures===failures ? 'ASSERTION' : executionFailures===failures ? 'EXECUTION' : 'MIXED';
-  return {status, testsRun, exitCode: code, diagnostic,failureKind,...(environment?{environment}:{})};
+  return {status, testsRun, ...failureCounts(counts), exitCode: code, diagnostic,failureKind,...(environment?{environment}:{})};
 }
 
-const empty = status => ({status, runner:null, target:null, testsRun:null, exitCode:null, snapshotHash:null, baselineFailed:false});
+const empty = status => ({status, runner:null, target:null, testsRun:null, ...failureCounts(null), exitCode:null, snapshotHash:null, baselineFailed:false});
 const priority = ['TEST_CHANGED','UNSTABLE','FAILED','BLOCKED','NO_TESTS','STALE','UNVERIFIED','PASSED'];
 
 export class RepairVerification {
@@ -200,7 +204,7 @@ export class RepairVerification {
       catch { return this.publish(undefined,{runner,target,status:'BLOCKED',reason:'INVALID_TARGET'}); }
     }
     if (this.activeWrites || this.generation !== generation) {
-      return this.publish('STALE',{runner,target,status:result.status,testsRun:result.testsRun??null,
+      return this.publish('STALE',{runner,target,status:result.status,testsRun:result.testsRun??null,...failureCounts(result),
         snapshotHash:result.snapshotHash??null,targetHash:result.targetHash??null,environment:result.environment??this.environment,
         stale:true});
     }
@@ -212,7 +216,7 @@ export class RepairVerification {
     const candidate = result.snapshotHash || (this.testLifecycle ? null : this.candidateHash);
     const environment = result.environment || this.runnerEnvironments.get(runner) || this.environment;
     this.runnerEnvironments.set(runner,environment);
-    const observation = {...result, diagnostic:undefined, environment, snapshotHash:candidate, revision:this.revision};
+    const observation = {...result,...failureCounts(result), diagnostic:undefined, environment, snapshotHash:candidate, revision:this.revision};
     if (['PASSED','FAILED'].includes(observation.status) && !(Number.isSafeInteger(observation.testsRun) && observation.testsRun > 0)) observation.status='NO_TESTS';
     if (this.testLifecycle) {
       const executed = ['PASSED','FAILED'].includes(observation.status);
@@ -255,11 +259,17 @@ export class RepairVerification {
     if (statuses.has('TEST_CHANGED')) status='TEST_CHANGED';
     else if (statuses.has('FAILED') && statuses.has('PASSED')) status='UNSTABLE';
     else if (statuses.has('FAILED')) status='FAILED';
-    return {runner:item.runner,target:item.target,role:item.role,status,testsRun:latest?.testsRun??null,exitCode:latest?.exitCode??null,
+    // Retain failures across contradictory runs of the same snapshot; a later
+    // passing run must not erase a preceding failure behind UNSTABLE status.
+    const counts=Object.fromEntries(failureFields.map(key=>{
+      const values=current.map(obs=>validCount(obs[key])).filter(value=>value!==null);
+      return [key,values.length?Math.max(...values):null];
+    }));
+    return {runner:item.runner,target:item.target,role:item.role,status,testsRun:latest?.testsRun??null,...counts,exitCode:latest?.exitCode??null,
       targetHash:item.definitionHash,environment,baselineHash:item.baselineHash,
       baselineFailed:Boolean(status!=='TEST_CHANGED' && item.baselineEnvironment===environment && item.baselineHash && this.candidateHash && this.candidateHash !== item.baselineHash &&
         (this.testLifecycle ? this.hasProductionChanges() : !this.onlyTestChanged(item.target))),
-      observations:current.map(({status,testsRun,exitCode,targetHash})=>({status,testsRun,exitCode,targetHash}))};
+      observations:current.map(({status,testsRun,exitCode,targetHash,...rest})=>({status,testsRun,...failureCounts(rest),exitCode,targetHash}))};
   }
   publish(forced,observation) {
     const obligations = [...this.checks.values()].map(item=>{

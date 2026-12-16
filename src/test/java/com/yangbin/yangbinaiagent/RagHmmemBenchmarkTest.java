@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RagHmmemBenchmarkTest {
     static final ObjectMapper JSON = new ObjectMapper();
     static final Path OUTPUT = Path.of(System.getProperty("phase1.receipt.dir",
-            "F:/llm-workspace/intern/experiments/rag-hmmem/runs/phase1_benchmark_20261130"));
+            "target/rag-hmmem-benchmark"));
     record Manual(String id, String filename, String domain, String text) {}
     record Question(String id, String group, String text, Set<String> relevant, Set<String> stale, List<MemoryService.Item> memories) {}
     record Prediction(String queryId, String group, String query, List<String> relevant, List<String> ranking,

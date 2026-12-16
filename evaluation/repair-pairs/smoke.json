@@ -1,0 +1,127 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "trim-label",
+      "issue": "去掉标签字符串两端的空白，保留中间空白。",
+      "baseline": "def solve(value):\n    return value\n",
+      "publicTest": "from subject import solve\n\n\ndef test_public():\n    assert solve(' A ') == 'A'\n",
+      "reference": "def solve(value):\n    return value.strip()\n",
+      "hidden": [
+        {
+          "args": [
+            "\t a b \n"
+          ],
+          "expected": "a b"
+        },
+        {
+          "args": [
+            "  "
+          ],
+          "expected": ""
+        },
+        {
+          "args": [
+            "ab"
+          ],
+          "expected": "ab"
+        }
+      ],
+      "replay": {
+        "first": "def solve(value):\n    return value.lstrip()\n",
+        "second": "def solve(value):\n    return value.strip()\n"
+      }
+    },
+    {
+      "id": "clamp-score",
+      "issue": "将整数限制在闭区间 [0, 10]。",
+      "baseline": "def solve(value):\n    return value\n",
+      "publicTest": "from subject import solve\n\n\ndef test_public():\n    assert solve(12) == 10\n",
+      "reference": "def solve(value):\n    return max(0, min(value, 10))\n",
+      "hidden": [
+        {
+          "args": [
+            -3
+          ],
+          "expected": 0
+        },
+        {
+          "args": [
+            17
+          ],
+          "expected": 10
+        },
+        {
+          "args": [
+            5
+          ],
+          "expected": 5
+        }
+      ],
+      "replay": {
+        "first": "def solve(value):\n    return min(value, 10)\n"
+      }
+    },
+    {
+      "id": "nonnegative",
+      "issue": "返回整数的非负部分。",
+      "baseline": "def solve(value):\n    return value\n",
+      "publicTest": "from subject import solve\n\n\ndef test_public():\n    assert solve(-2) == 0\n",
+      "reference": "def solve(value):\n    return max(value, 0)\n",
+      "hidden": [
+        {
+          "args": [
+            -4
+          ],
+          "expected": 0
+        },
+        {
+          "args": [
+            0
+          ],
+          "expected": 0
+        },
+        {
+          "args": [
+            7
+          ],
+          "expected": 7
+        }
+      ],
+      "replay": {
+        "first": "def solve(value):\n    return max(value, 0)\n"
+      }
+    },
+    {
+      "id": "double-value",
+      "issue": "返回整数的两倍，支持负数和零。",
+      "baseline": "def solve(value):\n    return value\n",
+      "publicTest": "from subject import solve\n\n\ndef test_public():\n    assert solve(3) == 6\n",
+      "reference": "def solve(value):\n    return 2 * value\n",
+      "hidden": [
+        {
+          "args": [
+            4
+          ],
+          "expected": 8
+        },
+        {
+          "args": [
+            -2
+          ],
+          "expected": -4
+        },
+        {
+          "args": [
+            0
+          ],
+          "expected": 0
+        }
+      ],
+      "replay": {
+        "first": "def solve(value):\n    return value + 1\n",
+        "second": "def solve(value):\n    return value - 1\n"
+      }
+    }
+  ]
+}

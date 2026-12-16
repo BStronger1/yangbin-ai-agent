@@ -6,6 +6,7 @@ import org.springframework.ai.mcp.SyncMcpToolCallbackProvider;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import jakarta.annotation.PreDestroy;
 import java.nio.file.*;
@@ -18,6 +19,14 @@ import java.util.concurrent.*;
 public class McpWorkbench {
  public record Entry(String id,String name,JsonNode arguments,String status,boolean success,String result,long durationMs,String time,boolean truncated){}
  private final ObjectProvider<SyncMcpToolCallbackProvider> provider;private final ObjectMapper json;private final Path root;private final long timeout;
+ private ExternalMcpRegistry external;
+ @Autowired public void setExternalRegistry(ExternalMcpRegistry external){this.external=external;}
+ private ExternalMcpRegistry external(){if(external==null)throw new IllegalStateException("外部 MCP 注册表暂不可用");return external;}
+ public Map<String,Object> externalServers()throws IOException{return external().catalog();}
+ public ExternalMcpRegistry.Server saveExternalServer(ExternalMcpRegistry.Input input)throws IOException{return external().save(input);}
+ public void deleteExternalServer(String id)throws IOException{external().delete(id);}
+ public ExternalMcpRegistry.Server discoverExternalServer(String id)throws IOException{return external().discover(id);}
+ public ExternalMcpRegistry.CallResult callExternalServer(String id,ExternalMcpRegistry.CallInput input)throws IOException{return external().call(id,input);}
  private final ExecutorService workers=new ThreadPoolExecutor(2,2,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(4),r->{var t=new Thread(r,"mcp-manual");t.setDaemon(true);return t;},new ThreadPoolExecutor.AbortPolicy());
  public McpWorkbench(ObjectProvider<SyncMcpToolCallbackProvider> provider,ObjectMapper json,@Value("${app.work.dir:tmp/work}")String root,@Value("${app.mcp.manual-timeout-ms:30000}")long timeout)throws IOException{
   this.provider=provider;this.json=json;this.root=Path.of(root);this.timeout=timeout;Files.createDirectories(this.root);

@@ -4,6 +4,7 @@ import {auth,loadUser,safeNext} from '../auth'
 const legacyWork = to => ({ path: typeof to.query.session === 'string' || typeof to.query.project === 'string' || to.query.mode !== 'chat' ? '/coding' : '/super-agent', query: to.query, hash: to.hash })
 
 const routes = [
+  {path:'/demo',name:'interactive-demo',component:()=>import('../views/InteractiveDemo.vue'),meta:{public:true,title:'交互演示 · yangbin AI'}},
   {path:'/download',component:()=>import('../views/Download.vue'),meta:{public:true,title:'下载客户端 · yangbin AI'}},
   {path:'/settings',component:()=>import('../views/Settings.vue'),meta:{title:'设置 · yangbin AI'}},
   {path:'/assistant',component:()=>import('../views/AssistantWorkspace.vue'),meta:{title:'通用助手 · yangbin AI'}},
@@ -24,6 +25,7 @@ const routes = [
   {path:'/knowledge',component:()=>import('../views/Knowledge.vue'),meta:{title:'知识库 RAG · yangbin AI'}},
   {path:'/blog',component:()=>import('../views/BlogIndex.vue'),meta:{title:'我的博客 · yangbin AI'}},
   {path:'/p/:id',name:'blog-public',component:()=>import('../views/PublicPost.vue'),meta:{public:true,title:'阅读文章 · yangbin AI'}},
+  {path:'/s/:token',name:'public-snapshot',component:()=>import('../views/PublicSnapshot.vue'),meta:{public:true,title:'只读评测快照 · yangbin AI'}},
   {path:'/blog/new',name:'blog-new',component:()=>import('../views/BlogPost.vue'),meta:{title:'写文章 · yangbin AI'}},
   {path:'/blog/:id/edit',name:'blog-edit',component:()=>import('../views/BlogPost.vue'),meta:{title:'编辑文章 · yangbin AI'}},
   {path:'/blog/:id',name:'blog-read',component:()=>import('../views/BlogPost.vue'),meta:{title:'阅读文章 · yangbin AI'}},
@@ -65,7 +67,7 @@ const router = createRouter({
 
 // 全局导航守卫，设置文档标题
 router.beforeEach(async to => {
-  if (to.name === 'blog-public') return
+  if (to.name === 'blog-public' || to.name === 'interactive-demo' || to.name === 'public-snapshot') return
   // Fetch public page code while session validation is in flight. Rendering and
   // all data access still wait for the existing authentication guard below.
   if (!auth.loaded) {

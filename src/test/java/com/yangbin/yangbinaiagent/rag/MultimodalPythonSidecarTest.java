@@ -30,6 +30,14 @@ class MultimodalPythonSidecarTest {
         return Path.of(path).toAbsolutePath().normalize();
     }
 
+    /** Optional isolated output for repeat regression runs without replacing frozen MM002 artifacts. */
+    Path output(String relative, Path legacy) throws java.io.IOException {
+        String directory=System.getProperty("mm002.output.dir");
+        Path destination=directory==null?legacy:Path.of(directory).toAbsolutePath().normalize().resolve(relative);
+        Files.createDirectories(destination.toAbsolutePath().getParent());
+        return destination;
+    }
+
     @Test void exportActualItextAndUnchangedJavaChunkerForAllTwentyFourPdfs() throws Exception {
         Path corpus=experiment().resolve("corpus");var documents=new TreeMap<String,Object>();
         var engine=new HybridRetrievalEngine();
@@ -46,7 +54,7 @@ class MultimodalPythonSidecarTest {
             documents.put(id,Map.of("pages",pages,"chunks",chunks,"sha256",HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)))));
             if(i>=19)assertThat(text.toString()).isBlank();
         }
-        json.writerWithDefaultPrettyPrinter().writeValue(corpus.resolve("itext_extraction.json").toFile(),
+        json.writerWithDefaultPrettyPrinter().writeValue(output("itext_extraction.json",corpus.resolve("itext_extraction.json")).toFile(),
                 Map.of("extractor","iText 9.1.0","chunker","HybridRetrievalEngine.chunkDocument (unchanged 600/80)","documents",documents));
         assertThat(documents).hasSize(24);
     }
@@ -92,7 +100,7 @@ class MultimodalPythonSidecarTest {
             report.put("pdfUploads",24);report.put("preprocessedPngUploads",1);report.put("previewReferencesRead",previews);report.put("blockModalities",modes);
             report.put("pureVisualNegative","Rejected: no OCR model and no synthetic accessibility layer");
             report.put("network","loopback only; VLM disabled");report.put("boundary","Synthetic PDF accessibility metadata and PNG pixel strip; not general visual OCR");
-            Path receipt=Path.of("target/mm002-java-python.json");Files.createDirectories(receipt.getParent());json.writerWithDefaultPrettyPrinter().writeValue(receipt.toFile(),report);
+            Path receipt=output("java-python.json",Path.of("target/mm002-java-python.json"));json.writerWithDefaultPrettyPrinter().writeValue(receipt.toFile(),report);
         } finally {
             process.destroy();if(!process.waitFor(5,java.util.concurrent.TimeUnit.SECONDS))process.destroyForcibly().waitFor();
         }

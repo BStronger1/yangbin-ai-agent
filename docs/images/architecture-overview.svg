@@ -1,6 +1,274 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1380" viewBox="0 0 1440 1380" role="img" aria-labelledby="title desc">
-<title id="title">yangbin AI Agent 技术架构全景</title>
-<desc id="desc">Vue 前端、Spring Boot 与 Spring AI 后端、Python 账号网关、pi Coding 运行时，以及可选 RAG、MCP 和 NarrativePPT 扩展。右侧为开发、测试与交付工具。</desc>
-<style>text{font-family:"Microsoft YaHei","Noto Sans CJK SC","PingFang SC",Arial,sans-serif} .card{fill:#fff;font-size:19px;font-weight:600} .section{font-size:27px;font-weight:700} .group{font-size:19px;font-weight:700}</style>
-<rect width="1440" height="1380" fill="#fff"/>
-<text x="28" y="47" text-anchor="start" fill="#14283e" font-size="34" font-weight="700">yangbin AI Agent</text><text x="28" y="78" text-anchor="start" fill="#64748b" font-size="20" font-weight="400">技术架构全景 · 对话超级智能体 + pi Coding Agent</text><text x="1412" y="48" text-anchor="end" fill="#64748b" font-size="18" font-weight="400">当前实现 · 2026.10</text><rect x="24" y="100" width="1108" height="255" rx="32" fill="#edf8ff" stroke="#1784bd" stroke-width="3"/><text x="578.0" y="139" text-anchor="middle" fill="#1784bd" font-size="19" font-weight="400" class="section">前端技术栈</text><rect x="44" y="155" width="1068" height="87" rx="18" fill="#ffffff" stroke="#7cbca2" stroke-width="2" stroke-dasharray="7 6"/><text x="578.0" y="182" text-anchor="middle" fill="#526274" font-size="19" font-weight="400" class="group">界面与内容展示</text><rect x="62" y="190" width="228" height="39" rx="10" fill="#43a650" stroke="none" stroke-width="2"/><text x="176.0" y="216.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">Vue 3 · 组件化界面</text><rect x="308" y="190" width="228" height="39" rx="10" fill="#1784bd" stroke="none" stroke-width="2"/><text x="422.0" y="216.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">Vue Router · 路由</text><rect x="554" y="190" width="228" height="39" rx="10" fill="#607e8b" stroke="none" stroke-width="2"/><text x="668.0" y="216.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">Axios · API 请求</text><rect x="800" y="190" width="294" height="39" rx="10" fill="#8245ae" stroke="none" stroke-width="2"/><text x="947.0" y="216.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">Marked + DOMPurify</text><rect x="44" y="253" width="1068" height="83" rx="18" fill="#ffffff" stroke="#92acd1" stroke-width="2" stroke-dasharray="7 6"/><text x="578.0" y="280" text-anchor="middle" fill="#526274" font-size="19" font-weight="400" class="group">工程化与实时交互</text><rect x="62" y="287" width="228" height="38" rx="10" fill="#f49a09" stroke="none" stroke-width="2"/><text x="176.0" y="313.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">Vite 8 · 构建</text><rect x="308" y="287" width="228" height="38" rx="10" fill="#4954b3" stroke="none" stroke-width="2"/><text x="422.0" y="313.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">JavaScript / CSS</text><rect x="554" y="287" width="228" height="38" rx="10" fill="#1784bd" stroke="none" stroke-width="2"/><text x="668.0" y="313.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">SSE · 对话事件</text><rect x="800" y="287" width="294" height="38" rx="10" fill="#008f88" stroke="none" stroke-width="2"/><text x="947.0" y="313.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">HTTP 轮询 · 工作状态</text><rect x="24" y="375" width="1108" height="430" rx="32" fill="#fff6e7" stroke="#f49a09" stroke-width="3"/><text x="578.0" y="414" text-anchor="middle" fill="#f49a09" font-size="19" font-weight="400" class="section">后端技术栈</text><rect x="44" y="431" width="524" height="166" rx="18" fill="#ffffff" stroke="#82b985" stroke-width="2" stroke-dasharray="7 6"/><text x="306.0" y="458" text-anchor="middle" fill="#526274" font-size="19" font-weight="400" class="group">Java 业务核心</text><rect x="60" y="471" width="238" height="48" rx="10" fill="#43a650" stroke="none" stroke-width="2"/><text x="179.0" y="502.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">Spring Boot 3 + Java 21</text><rect x="314" y="471" width="238" height="48" rx="10" fill="#1784bd" stroke="none" stroke-width="2"/><text x="433.0" y="502.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">Spring AI 1.0</text><rect x="60" y="533" width="238" height="48" rx="10" fill="#db256a" stroke="none" stroke-width="2"/><text x="179.0" y="564.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">YangbinManus · ReAct</text><rect x="314" y="533" width="238" height="48" rx="10" fill="#db256a" stroke="none" stroke-width="2"/><text x="433.0" y="564.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">Tool Calling</text><rect x="588" y="431" width="524" height="166" rx="18" fill="#ffffff" stroke="#dda0ba" stroke-width="2" stroke-dasharray="7 6"/><text x="850.0" y="458" text-anchor="middle" fill="#526274" font-size="19" font-weight="400" class="group">多厂商接入 · 自带 API Key</text><rect x="604" y="471" width="238" height="48" rx="10" fill="#8245ae" stroke="none" stroke-width="2"/><text x="723.0" y="502.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">Claude · Messages</text><rect x="858" y="471" width="238" height="48" rx="10" fill="#1784bd" stroke="none" stroke-width="2"/><text x="977.0" y="502.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">OpenAI · 兼容接口</text><rect x="604" y="533" width="238" height="48" rx="10" fill="#f49a09" stroke="none" stroke-width="2"/><text x="723.0" y="564.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">DeepSeek / Kimi</text><rect x="858" y="533" width="238" height="48" rx="10" fill="#008f88" stroke="none" stroke-width="2"/><text x="977.0" y="564.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">自定义 Base URL / 模型</text><rect x="44" y="613" width="524" height="170" rx="18" fill="#ffffff" stroke="#bea590" stroke-width="2" stroke-dasharray="7 6"/><text x="306.0" y="640" text-anchor="middle" fill="#526274" font-size="19" font-weight="400" class="group">账号网关与访问控制</text><rect x="60" y="653" width="238" height="50" rx="10" fill="#607e8b" stroke="none" stroke-width="2"/><text x="179.0" y="685.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">Python + aiohttp</text><rect x="314" y="653" width="238" height="50" rx="10" fill="#4954b3" stroke="none" stroke-width="2"/><text x="433.0" y="685.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">登录会话 / CSRF</text><rect x="60" y="717" width="238" height="50" rx="10" fill="#1784bd" stroke="none" stroke-width="2"/><text x="179.0" y="749.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">静态资源 / 反向代理</text><rect x="314" y="717" width="238" height="50" rx="10" fill="#008f88" stroke="none" stroke-width="2"/><text x="433.0" y="749.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">内部鉴权 / 账号隔离</text><rect x="588" y="613" width="524" height="170" rx="18" fill="#ffffff" stroke="#baa4cc" stroke-width="2" stroke-dasharray="7 6"/><text x="850.0" y="640" text-anchor="middle" fill="#526274" font-size="19" font-weight="400" class="group">数据持久化与文件产物</text><rect x="604" y="653" width="238" height="50" rx="10" fill="#f49a09" stroke="none" stroke-width="2"/><text x="723.0" y="685.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">SQLite · 账号 / 会话</text><rect x="858" y="653" width="238" height="50" rx="10" fill="#8245ae" stroke="none" stroke-width="2"/><text x="977.0" y="685.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">JSON / JSONL / 文件</text><rect x="604" y="717" width="238" height="50" rx="10" fill="#607e8b" stroke="none" stroke-width="2"/><text x="723.0" y="749.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">AES-256-GCM · 密钥</text><rect x="858" y="717" width="238" height="50" rx="10" fill="#43a650" stroke="none" stroke-width="2"/><text x="977.0" y="749.0" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">Apache POI / iText</text><rect x="24" y="825" width="1108" height="260" rx="32" fill="#eefbf7" stroke="#008f88" stroke-width="3"/><text x="578.0" y="864" text-anchor="middle" fill="#008f88" font-size="19" font-weight="400" class="section">Coding Agent · 工作执行层</text><rect x="44" y="881" width="1068" height="182" rx="18" fill="#ffffff" stroke="#88bdae" stroke-width="2" stroke-dasharray="7 6"/><text x="578.0" y="908" text-anchor="middle" fill="#526274" font-size="19" font-weight="400" class="group">Java 管理任务与审批 · 独立 Node 子进程执行编码循环</text><rect x="62" y="921" width="246" height="55" rx="10" fill="#43a650" stroke="none" stroke-width="2"/><text x="185.0" y="955.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">Node.js ≥ 22.19</text><rect x="324" y="921" width="246" height="55" rx="10" fill="#1784bd" stroke="none" stroke-width="2"/><text x="447.0" y="955.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">pi SDK 1.3.0</text><rect x="586" y="921" width="246" height="55" rx="10" fill="#607e8b" stroke="none" stroke-width="2"/><text x="709.0" y="955.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">stdin / stdout JSONL</text><rect x="848" y="921" width="246" height="55" rx="10" fill="#8245ae" stroke="none" stroke-width="2"/><text x="971.0" y="955.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">账号私有项目目录</text><rect x="62" y="991" width="246" height="55" rx="10" fill="#008f88" stroke="none" stroke-width="2"/><text x="185.0" y="1025.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">文件读取 / 编写 / 编辑</text><rect x="324" y="991" width="246" height="55" rx="10" fill="#f49a09" stroke="none" stroke-width="2"/><text x="447.0" y="1025.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">三档工具审批</text><rect x="586" y="991" width="246" height="55" rx="10" fill="#4954b3" stroke="none" stroke-width="2"/><text x="709.0" y="1025.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">取消 / 历史恢复</text><rect x="848" y="991" width="246" height="55" rx="10" fill="#db256a" stroke="none" stroke-width="2"/><text x="971.0" y="1025.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">模型快照 / 文本差异</text><rect x="24" y="1105" width="1108" height="200" rx="32" fill="#faf6ff" stroke="#8245ae" stroke-width="3"/><text x="578.0" y="1144" text-anchor="middle" fill="#8245ae" font-size="19" font-weight="400" class="section">可选扩展 · 需额外配置或部署</text><rect x="46" y="1164" width="342" height="68" rx="10" fill="#43a650" stroke="none" stroke-width="2"/><text x="217.0" y="1192.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">RAG · SimpleVectorStore</text><text x="217.0" y="1217.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">FastEmbed / 多语 MiniLM</text><rect x="407" y="1164" width="342" height="68" rx="10" fill="#008f88" stroke="none" stroke-width="2"/><text x="578.0" y="1192.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">MCP 服务</text><text x="578.0" y="1217.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">工具注册 / 查看 / 测试</text><rect x="768" y="1164" width="342" height="68" rx="10" fill="#8245ae" stroke="none" stroke-width="2"/><text x="939.0" y="1192.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">NarrativePPT</text><text x="939.0" y="1217.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">独立演示文稿服务</text><text x="578" y="1273" text-anchor="middle" fill="#725a83" font-size="19" font-weight="400">扩展按模块启用；Coding Agent 尚未自动接入 RAG / MCP / Skills。</text><rect x="1154" y="100" width="262" height="1205" rx="32" fill="#f5edf9" stroke="#8245ae" stroke-width="3"/><text x="1285.0" y="139" text-anchor="middle" fill="#8245ae" font-size="19" font-weight="400" class="section">开发与交付</text><rect x="1174" y="163" width="222" height="247" rx="18" fill="#ffffff" stroke="#ccafd8" stroke-width="2" stroke-dasharray="7 6"/><text x="1285.0" y="190" text-anchor="middle" fill="#526274" font-size="19" font-weight="400" class="group">构建与协作</text><rect x="1190" y="206" width="190" height="76" rx="10" fill="#f49a09" stroke="none" stroke-width="2"/><text x="1285.0" y="238.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">Maven</text><text x="1285.0" y="263.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">Java 构建</text><rect x="1190" y="299" width="190" height="76" rx="10" fill="#4954b3" stroke="none" stroke-width="2"/><text x="1285.0" y="331.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">npm / Git / GitHub</text><text x="1285.0" y="356.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">依赖与版本协作</text><rect x="1174" y="432" width="222" height="420" rx="18" fill="#ffffff" stroke="#b2acd8" stroke-width="2" stroke-dasharray="7 6"/><text x="1285.0" y="459" text-anchor="middle" fill="#526274" font-size="19" font-weight="400" class="group">自动化验证</text><rect x="1190" y="478" width="190" height="74" rx="10" fill="#43a650" stroke="none" stroke-width="2"/><text x="1285.0" y="509.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">JUnit</text><text x="1285.0" y="534.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">Java 测试</text><rect x="1190" y="565" width="190" height="74" rx="10" fill="#008f88" stroke="none" stroke-width="2"/><text x="1285.0" y="596.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">Node Test Runner</text><text x="1285.0" y="621.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">运行时测试</text><rect x="1190" y="652" width="190" height="74" rx="10" fill="#607e8b" stroke="none" stroke-width="2"/><text x="1285.0" y="683.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">Python unittest</text><text x="1285.0" y="708.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">网关与账号测试</text><rect x="1190" y="739" width="190" height="74" rx="10" fill="#1784bd" stroke="none" stroke-width="2"/><text x="1285.0" y="770.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">Playwright</text><text x="1285.0" y="795.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">浏览器交互验收</text><rect x="1174" y="876" width="222" height="308" rx="18" fill="#ffffff" stroke="#cfb1c5" stroke-width="2" stroke-dasharray="7 6"/><text x="1285.0" y="903" text-anchor="middle" fill="#526274" font-size="19" font-weight="400" class="group">持续集成与启动</text><rect x="1190" y="922" width="190" height="88" rx="10" fill="#8245ae" stroke="none" stroke-width="2"/><text x="1285.0" y="960.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">GitHub Actions</text><text x="1285.0" y="985.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">构建与回归检查</text><rect x="1190" y="1034" width="190" height="88" rx="10" fill="#db256a" stroke="none" stroke-width="2"/><text x="1285.0" y="1072.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">本地启动器</text><text x="1285.0" y="1097.5" text-anchor="middle" fill="#334155" font-size="19" font-weight="400" class="card">tools/run_local.py</text><text x="1285" y="1231" text-anchor="middle" fill="#745888" font-size="19" font-weight="600">单实例部署基线</text><text x="1285" y="1265" text-anchor="middle" fill="#745888" font-size="18" font-weight="400">可选服务独立配置</text><text x="26" y="1347" text-anchor="start" fill="#64748b" font-size="18" font-weight="400">课程项目改造与个人扩展 · pi 为复用的上游运行时；工具审批不等于操作系统沙箱。</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="3782"
+ viewBox="0 0 1800 3782" role="img" aria-labelledby="title desc">
+<title id="title">Yangbin AI Agent v1.1.0 本地工程基线技术架构全景</title>
+<desc id="desc">2026-12-17 本地实现审查。Vue 前端、Python 账号网关、Spring Boot 与 Spring AI
+业务核心、复用 pi SDK 的独立 Node 编码运行时。能力域为原生多模态与图文 RAG、成本感知路由与反馈飞轮、
+Coding 工程闭环、流式交互与外部 MCP、Work 受控多角色 DAG、多维 Trace 检索聚合与安全治理。
+v1.0.0 在零新增依赖前提下新增 Round 0 分段 CRC32 WAL 与统一事件总线拦截器管线、Iter 01–03 级联路由/Best-of-K/前缀缓存与边车编排、
+Iter 04–06 Hunk Diff/符号子图压缩/多语言验证与 Hybrid RAG、Iter 07–09 自适应 HMMEM 门控/Office 入库 2.0/声明级核验、
+Iter 10–12 跨端 PII 与注入防火墙/Eval Studio A/B 门禁/混沌压测、Iter 13–14 Work DAG HITL 与 Word/PDF 导出/Stdio MCP/渐进式 Inspector 与免登录 Demo。
+图中明确默认关闭的扩展和验证边界；
+独立训练与评测不代表产品自动训练、自动发布或生产 SLA。</desc>
+<defs>
+  <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
+    <stop stop-color="#eef4ff"/><stop offset="1" stop-color="#eef9f8"/>
+  </linearGradient>
+  <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto">
+    <path d="M0 0L8 4L0 8" fill="none" stroke="#8d9fb5" stroke-width="1.5"/>
+  </marker>
+</defs>
+<style>text{font-family:"Microsoft YaHei","Noto Sans CJK SC","PingFang SC",Arial,sans-serif}</style>
+
+<rect x="0" y="0" width="1800" height="3782" rx="0" fill="#f4f7fb" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1800" height="156" rx="0" fill="url(#header)" stroke="none" stroke-width="1"/>
+<text x="48" y="68" font-size="43" fill="#14243b" font-weight="750" text-anchor="start">Yangbin AI Agent</text>
+<text x="48" y="112" font-size="22" fill="#53647a" font-weight="400" text-anchor="start">技术架构全景 · 可追溯的交互、检索、编码与治理</text>
+<rect x="1400" y="37" width="352" height="70" rx="18" fill="#ffffff" stroke="#d6e3ee" stroke-width="1"/>
+<text x="1576" y="66" font-size="22" fill="#2261c6" font-weight="700" text-anchor="middle">v1.1.0 · 本地工程基线</text>
+<text x="1576" y="92" font-size="16" fill="#53647a" font-weight="400" text-anchor="middle">架构核对 2026-12-17</text>
+<rect x="48" y="180" width="552" height="142" rx="18" fill="#ffffff" stroke="#dce5ef" stroke-width="1"/>
+<text x="72" y="218" font-size="21" fill="#2261c6" font-weight="650" text-anchor="start" data-max-width="504">Chat / Work</text>
+<text x="72" y="249" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="504">原生图片输入 · 资料问答 · 伙伴任务</text>
+<text x="72" y="275" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="504">流式回复 · 路由升档反馈 · 受控 DAG</text>
+<rect x="624" y="180" width="552" height="142" rx="18" fill="#ffffff" stroke="#dce5ef" stroke-width="1"/>
+<text x="648" y="218" font-size="21" fill="#087f82" font-weight="650" text-anchor="start" data-max-width="504">Coding Workspace / CLI</text>
+<text x="648" y="249" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="504">服务端项目 + 经授权的本机目录</text>
+<text x="648" y="275" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="504">候选对比 · 变更审查 · 审批与视觉检查</text>
+<rect x="1200" y="180" width="552" height="142" rx="18" fill="#ffffff" stroke="#dce5ef" stroke-width="1"/>
+<text x="1224" y="218" font-size="21" fill="#7750b4" font-weight="650" text-anchor="start" data-max-width="504">Knowledge / MCP / Governance</text>
+<text x="1224" y="249" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="504">文档资产预览 · 外部工具白名单</text>
+<text x="1224" y="275" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="504">Trace 检索与聚合 · 费用预扣 · 飞轮导出</text>
+<path d="M324 328V351" stroke="#8d9fb5" stroke-width="2" marker-end="url(#arrow)" fill="none"/>
+<path d="M900 328V351" stroke="#8d9fb5" stroke-width="2" marker-end="url(#arrow)" fill="none"/>
+<path d="M1476 328V351" stroke="#8d9fb5" stroke-width="2" marker-end="url(#arrow)" fill="none"/>
+<rect x="48" y="360" width="1704" height="122" rx="18" fill="#e9eff8" stroke="#d5dfed" stroke-width="1"/>
+<text x="74" y="399" font-size="21" fill="#2261c6" font-weight="650" text-anchor="start" data-max-width="460">Python / aiohttp 账号网关</text>
+<text x="74" y="430" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="460">登录会话 · CSRF · 静态资源 / 反向代理</text>
+<text x="74" y="456" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="460">SQLite + 账号隔离文件持久化</text>
+<path d="M570 384L570 458" stroke="#cbd8e8" fill="none"/>
+<text x="596" y="399" font-size="21" fill="#2261c6" font-weight="650" text-anchor="start" data-max-width="610">Spring Boot 3 / Spring AI 1.0</text>
+<text x="596" y="430" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="610">Java 21 编译目标 · 本轮 JDK 22 回归</text>
+<text x="596" y="456" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="610">Chat / Work / ReAct · 模型配置 · 工具与任务管理</text>
+<path d="M1234 384L1234 458" stroke="#cbd8e8" fill="none"/>
+<text x="1260" y="399" font-size="21" fill="#087f82" font-weight="650" text-anchor="start" data-max-width="468">Node ≥ 22.19 / pi SDK 1.3.0</text>
+<text x="1260" y="430" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="468">独立 Coding 子进程 · JSONL 宿主协议</text>
+<text x="1260" y="456" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="468">Vue 3 + Vite 前端 · 本轮 Node 24 回归</text>
+<rect x="48" y="518" width="836" height="492" rx="22" fill="#ffffff" stroke="#dce5ef" stroke-width="1"/>
+<rect x="72" y="542" width="43" height="43" rx="13" fill="#2261c6" stroke="none" stroke-width="1"/>
+<text x="93.5" y="571" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">01</text>
+<text x="130" y="571" font-size="26" fill="#14243b" font-weight="700" text-anchor="start" data-max-width="726">原生多模态 · 复杂文档图文 RAG</text>
+<text x="76" y="609" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">图像输入 → 文档解析 → 证据检索 → 引用归属核验</text>
+<text x="76" y="649" font-size="21" fill="#2261c6" font-weight="650" text-anchor="start" data-max-width="780">VisionImageProcessor · 三路径视觉输入</text>
+<text x="76" y="680" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">EXIF 校正 / 去元数据重绘 · 1280px / 512KB 预算与 Token 估算</text>
+<text x="76" y="706" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">native_vision / ocr_fallback / preview_only</text>
+<text x="76" y="739" font-size="21" fill="#2261c6" font-weight="650" text-anchor="start" data-max-width="780">MultimodalDocumentParser · PDF / 图片双路径</text>
+<text x="76" y="770" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">可选解析边车 · 账号隔离预览资产 · 原子图表切块</text>
+<text x="76" y="803" font-size="21" fill="#2261c6" font-weight="650" text-anchor="start" data-max-width="780">HybridRetrievalEngine · 结构化混合检索</text>
+<text x="76" y="834" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">BM25 + Dense RRF + 重排；HMMEM-Lite 为独立项目记忆图</text>
+<text x="76" y="867" font-size="21" fill="#2261c6" font-weight="650" text-anchor="start" data-max-width="780">CitationVerifier · 数值与表格归属</text>
+<text x="76" y="898" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">数字篡改 + Markdown 表格 (row, col, val) 三元组核验</text>
+<text x="76" y="924" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">规则核验具有弃权边界；不替代语义推理 / 任意单位换算</text>
+<rect x="72" y="953" width="788" height="36" rx="9" fill="#eff5fd" stroke="none" stroke-width="1"/>
+<text x="86" y="977" font-size="17" fill="#2261c6" font-weight="400" text-anchor="start" data-max-width="760">默认：RAG / cloud 关闭；解析边车与 OCR / VLM 需配置。</text>
+<rect x="916" y="518" width="836" height="492" rx="22" fill="#ffffff" stroke="#dce5ef" stroke-width="1"/>
+<rect x="940" y="542" width="43" height="43" rx="13" fill="#7750b4" stroke="none" stroke-width="1"/>
+<text x="961.5" y="571" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">02</text>
+<text x="998" y="571" font-size="26" fill="#14243b" font-weight="700" text-anchor="start" data-max-width="726">成本感知路由 · 反馈进化飞轮</text>
+<text x="944" y="609" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">产品接入与账号灰度 + 独立研究 / 训练候选流程</text>
+<text x="944" y="649" font-size="21" fill="#7750b4" font-weight="650" text-anchor="start" data-max-width="780">64M MiniMind-3 · 文本 local / flash / pro</text>
+<text x="944" y="680" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">GRPO-Exact + EU-Decode + 2-Pass LCP</text>
+<text x="944" y="706" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">独立模型服务适配；研究权重 / 训练流程不随产品自动执行</text>
+<text x="944" y="739" font-size="21" fill="#7750b4" font-weight="650" text-anchor="start" data-max-width="780">模态感知三级级联 · 独立多模态分类器</text>
+<text x="944" y="770" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">mm_ocr_text / mm_local_vlm / mm_cloud_vlm</text>
+<text x="944" y="803" font-size="21" fill="#7750b4" font-weight="650" text-anchor="start" data-max-width="780">账号级金丝雀 · 一键「换强模型重答」</text>
+<text x="944" y="834" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">影子 / 白名单控制 · 反馈代表用户偏好，不等同成功标签</text>
+<text x="944" y="867" font-size="21" fill="#7750b4" font-weight="650" text-anchor="start" data-max-width="780">flywheel-v1 · 脱敏导出与离线候选门禁</text>
+<text x="944" y="898" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">独立流程：可信特征 + 冻结 dev 防遗忘 / 校准 / 热点回归</text>
+<text x="944" y="924" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">产物供审核；不自动训练 64M 模型、不自动切换或发布</text>
+<rect x="940" y="953" width="788" height="36" rx="9" fill="#f4effb" stroke="none" stroke-width="1"/>
+<text x="954" y="977" font-size="17" fill="#7750b4" font-weight="400" text-anchor="start" data-max-width="760">默认：文本路由 / 多模态路由关闭；账号金丝雀名单为空。</text>
+<rect x="48" y="1042" width="836" height="514" rx="22" fill="#ffffff" stroke="#dce5ef" stroke-width="1"/>
+<rect x="72" y="1066" width="43" height="43" rx="13" fill="#087f82" stroke="none" stroke-width="1"/>
+<text x="93.5" y="1095" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">03</text>
+<text x="130" y="1095" font-size="26" fill="#14243b" font-weight="700" text-anchor="start" data-max-width="726">Coding Agent · 工程执行闭环</text>
+<text x="76" y="1133" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">复用 pi SDK 编码循环 · Java 管理身份、审批、状态与证据</text>
+<text x="76" y="1171" font-size="21" fill="#087f82" font-weight="650" text-anchor="start" data-max-width="780">本机仓库导航与 CLI</text>
+<text x="76" y="1202" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">repo_map / code_search / git_inspect / 审批后 git_rollback</text>
+<text x="76" y="1228" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">yangbin-code.mjs · doctor / map / search / git / run</text>
+<text x="76" y="1258" font-size="21" fill="#087f82" font-weight="650" text-anchor="start" data-max-width="780">exec-verifier-v1 · 跨会话封存候选对比</text>
+<text x="76" y="1289" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">执行证据 + diff + 组内共识；规则分数不是正确概率</text>
+<text x="76" y="1322" font-size="21" fill="#087f82" font-weight="650" text-anchor="start" data-max-width="780">knowledge_search · 账号隔离的只读 RAG</text>
+<text x="76" y="1353" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">public + 当前账号 BM25 索引 / 模态过滤；不发外部检索请求</text>
+<text x="76" y="1386" font-size="21" fill="#087f82" font-weight="650" text-anchor="start" data-max-width="780">skill_lookup · Skills 只读任务指引</text>
+<text x="76" y="1417" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">读取注册技能；内容不赋权、不代替审批、不自动执行命令</text>
+<text x="76" y="1450" font-size="21" fill="#087f82" font-weight="650" text-anchor="start" data-max-width="780">ui_visual_check · 双视口前后修复核验</text>
+<text x="76" y="1481" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">静态 + 受控动态预览；动态 / VLM 默认关，端口需授权</text>
+<text x="76" y="1527" font-size="17" fill="#087f82" font-weight="400" text-anchor="start" data-max-width="780">上下文：头部 + 错误行 + 尾部；UTF-8 预算、recall 与失败证据保护。</text>
+<rect x="916" y="1042" width="836" height="514" rx="22" fill="#ffffff" stroke="#dce5ef" stroke-width="1"/>
+<rect x="940" y="1066" width="43" height="43" rx="13" fill="#a56716" stroke="none" stroke-width="1"/>
+<text x="961.5" y="1095" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">04</text>
+<text x="998" y="1095" font-size="26" fill="#14243b" font-weight="700" text-anchor="start" data-max-width="726">流式交互 · 开放 MCP 生态</text>
+<text x="944" y="1133" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">真实增量与可回退的事件流 · 按账号挂载外部服务</text>
+<text x="944" y="1171" font-size="21" fill="#a56716" font-weight="650" text-anchor="start" data-max-width="780">Chat / Work · 真增量 SSE</text>
+<text x="944" y="1202" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">流式模型逐块发布 delta · 序号去重 / 缺口快照 / 终态对齐</text>
+<text x="944" y="1228" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">同步适配器保留 state / done；首字可受 SDK 与脱敏边界影响</text>
+<text x="944" y="1258" font-size="21" fill="#a56716" font-weight="650" text-anchor="start" data-max-width="780">Coding · 实时持久化事件 SSE</text>
+<text x="944" y="1289" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">turn_event / turn_state · 断流降级轮询 · 账号 / 项目 / 轮次隔离</text>
+<text x="944" y="1322" font-size="21" fill="#a56716" font-weight="650" text-anchor="start" data-max-width="780">ExternalMcpRegistry · Streamable HTTP</text>
+<text x="944" y="1353" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">初始化 / 工具发现 / 白名单调用 · JSON / SSE · 超时与大小限制</text>
+<text x="944" y="1386" font-size="21" fill="#a56716" font-weight="650" text-anchor="start" data-max-width="780">凭据与网络边界</text>
+<text x="944" y="1417" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">AES-256-GCM + 账号 AAD · SSRF / 重定向拦截 · 连接时校验</text>
+<text x="944" y="1443" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">凭据不回传；工具执行要求启用、已发现与已保存白名单</text>
+<text x="944" y="1476" font-size="21" fill="#a56716" font-weight="650" text-anchor="start" data-max-width="780">external_mcp_call · Coding JSONL 宿主桥接</text>
+<text x="944" y="1507" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="780">Java 绑定账号 / 凭据；超时或取消不保证远端操作已撤销</text>
+<text x="944" y="1540" font-size="17" fill="#a56716" font-weight="400" text-anchor="start" data-max-width="780">ask/on-risk 先审批；allow 须明确授权；白名单始终有效。</text>
+<rect x="48" y="1588" width="1704" height="260" rx="22" fill="#ffffff" stroke="#dce5ef" stroke-width="1"/>
+<rect x="72" y="1612" width="43" height="43" rx="13" fill="#087f82" stroke="none" stroke-width="1"/>
+<text x="93.5" y="1641" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">05</text>
+<text x="130" y="1641" font-size="26" fill="#14243b" font-weight="700" text-anchor="start" data-max-width="1594">Wave 7 · Work 受控多角色 DAG</text>
+<text x="76" y="1679" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="1648">独立并行协作入口 · 闭集角色与依赖校验 · 默认单轮 Work 路径保留</text>
+<text x="76" y="1720" font-size="21" fill="#087f82" font-weight="650" text-anchor="start" data-max-width="510">有界拓扑与并发</text>
+<text x="76" y="1751" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="510">planner → researcher / analyst → synthesizer</text>
+<text x="76" y="1777" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="510">最多 6 节点 / 2 路并发 · 账号模型准入</text>
+<text x="76" y="1803" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="510">拒绝环、悬空依赖与任意代码节点</text>
+<text x="642" y="1720" font-size="21" fill="#087f82" font-weight="650" text-anchor="start" data-max-width="510">检查点与单节点局部重试</text>
+<text x="642" y="1751" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="510">失败节点可显式重试；复用已完成上游</text>
+<text x="642" y="1777" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="510">账号隔离检查点 · 中断取消 · 重启不重放</text>
+<text x="642" y="1803" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="510">节点真实时间投影到脱敏 Trace</text>
+<text x="1208" y="1720" font-size="21" fill="#087f82" font-weight="650" text-anchor="start" data-max-width="516">自动引用质检与有界修订</text>
+<text x="1208" y="1751" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="516">CitationVerifier 核验引用与表格归属</text>
+<text x="1208" y="1777" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="516">verifier → reviser 最多一次修订并复检</text>
+<text x="1208" y="1803" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="516">确定性报告不等于通用事实正确性</text>
+<text x="76" y="1828" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="1648">远程模型取消依赖供应商响应中断；本地并发与夹具验证不代表模型质量或生产吞吐保证。</text>
+<rect x="48" y="1880" width="1704" height="400" rx="22" fill="#ffffff" stroke="#dce5ef" stroke-width="1"/>
+<rect x="72" y="1904" width="43" height="43" rx="13" fill="#2261c6" stroke="none" stroke-width="1"/>
+<text x="93.5" y="1933" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">06</text>
+<text x="130" y="1933" font-size="26" fill="#14243b" font-weight="700" text-anchor="start" data-max-width="1594">Wave 8 · Trace 检索聚合与安全治理</text>
+<text x="76" y="1971" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="1648">身份与请求关联贯穿 Python / Java / Node · 当前登录账号范围 · 仅保留脱敏枚举、计数和耗时</text>
+<text x="76" y="2012" font-size="22" fill="#2261c6" font-weight="650" text-anchor="start" data-max-width="392">X-Request-Id</text>
+<text x="76" y="2049" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">跨语言请求 ID 透传</text>
+<text x="76" y="2079" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">TaskTraceStore 单任务时间线</text>
+<text x="76" y="2109" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">步骤瀑布图与失败样例导出</text>
+<text x="494" y="2012" font-size="22" fill="#2261c6" font-weight="650" text-anchor="start" data-max-width="392">流式性能剖析</text>
+<text x="494" y="2049" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">TTFT / TPOT / Router 耗时</text>
+<text x="494" y="2079" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">区分首个可发布文本与网络首字节</text>
+<text x="494" y="2109" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">本地测量不构成生产延迟承诺</text>
+<text x="912" y="2012" font-size="22" fill="#2261c6" font-weight="650" text-anchor="start" data-max-width="392">PiiGuardService · Java</text>
+<text x="912" y="2049" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">Chat / Work / Manus · 发送前扫描</text>
+<text x="912" y="2079" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">默认关 · off / audit / redact / block</text>
+<text x="912" y="2109" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">audit 放行原文；不扫描图片二进制</text>
+<text x="1330" y="2012" font-size="22" fill="#2261c6" font-weight="650" text-anchor="start" data-max-width="392">ModelGovernance</text>
+<text x="1330" y="2049" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">账号在途 USD 预扣 + 并发准入</text>
+<text x="1330" y="2079" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">daily-usd-cap=0，默认关闭限额</text>
+<text x="1330" y="2109" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">单实例 / 已知定价估算，非账单保证</text>
+<text x="76" y="2149" font-size="21" fill="#2261c6" font-weight="650" text-anchor="start" data-max-width="510">多维 Trace 查询与分页</text>
+<text x="76" y="2180" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="510">状态 / 档位 / 任务 / 失败 / Span / 最小耗时</text>
+<text x="76" y="2206" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="510">白名单校验 · 匹配计数 · 旧接口兼容</text>
+<text x="76" y="2232" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="510">按真实 offsetMs 绘制并行重叠瀑布图</text>
+<text x="642" y="2149" font-size="21" fill="#2261c6" font-weight="650" text-anchor="start" data-max-width="510">GovernanceAnalyticsService</text>
+<text x="642" y="2180" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="510">档位 P50 / P95 / TTFT · 任务成功率</text>
+<text x="642" y="2206" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="510">失败根因分布 · Span 次数 / 失败 / 耗时</text>
+<text x="642" y="2232" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="510">DAG 重叠度与节约时长仅为观测估算</text>
+<text x="1208" y="2149" font-size="21" fill="#2261c6" font-weight="650" text-anchor="start" data-max-width="516">脱敏诊断 CSV / JSON</text>
+<text x="1208" y="2180" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="516">CSV 危险单元格前缀转义，防公式注入</text>
+<text x="1208" y="2206" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="516">analytics-v1 JSON · 完整 SHA-256 指纹</text>
+<text x="1208" y="2232" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="516">不导出原文 / 提示词 / 密钥 · 非数字签名</text>
+<text x="76" y="2260" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="1648">保留窗口内观测，不承诺生产 SLA；隔离与费用估算有适用边界，未知字段不冒充实际测量。</text>
+<rect x="48" y="2312" width="1704" height="310" rx="22" fill="#ffffff" stroke="#dce5ef" stroke-width="1"/>
+<rect x="72" y="2336" width="43" height="43" rx="13" fill="#087f82" stroke="none" stroke-width="1"/>
+<text x="93.5" y="2365" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">07</text>
+<text x="130" y="2365" font-size="26" fill="#14243b" font-weight="700" text-anchor="start" data-max-width="1594">Wave 11–14 · 记忆、报告、策略与恢复</text>
+<text x="76" y="2403" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="1648">v0.8.0 本地工程基线 · 保留既有能力和权限边界 · 零新增依赖</text>
+<text x="76" y="2444" font-size="22" fill="#2261c6" font-weight="650" text-anchor="start" data-max-width="392">HMMEM-Lite · 2-Hop</text>
+<text x="76" y="2481" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">两跳证据路径 · 抑制已替代事实</text>
+<text x="76" y="2511" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">图谱健康 / 冗余 / 过期 / 冲突候选</text>
+<text x="76" y="2541" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">确认 + 版本校验后归档，保留来源</text>
+<text x="76" y="2571" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">冲突人工核对，不自动裁定真值</text>
+<text x="494" y="2444" font-size="22" fill="#087f82" font-weight="650" text-anchor="start" data-max-width="392">Work DAG · 实时与导出</text>
+<text x="494" y="2481" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">dag_state / seq · 断流回退轮询</text>
+<text x="494" y="2511" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">离页断连不取消任务，重试保序</text>
+<text x="494" y="2541" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">Markdown 正文 + 质检 / 来源附录</text>
+<text x="494" y="2571" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">脱敏节点账本 · 未完成状态如实保留</text>
+<text x="912" y="2444" font-size="22" fill="#7750b4" font-weight="650" text-anchor="start" data-max-width="392">Coding 策略 / 路由预演</text>
+<text x="912" y="2481" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">.yangbin-policy.json 只收紧权限</text>
+<text x="912" y="2511" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">保护路径 / 写入预算 / 强制审批</text>
+<text x="912" y="2541" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">留存 Trace + 冻结价格离线模拟</text>
+<text x="912" y="2571" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">费用 / P50 保留未知，非 SLA 承诺</text>
+<text x="1330" y="2444" font-size="22" fill="#a56716" font-weight="650" text-anchor="start" data-max-width="392">SHA-256 安全备份 CLI</text>
+<text x="1330" y="2481" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">yangbin_backup.py · 标准库</text>
+<text x="1330" y="2511" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">密钥分离 · 确定性清单 · 原子归档</text>
+<text x="1330" y="2541" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">完整 verify → dry-run → restore</text>
+<text x="1330" y="2571" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">非空目标保护 · 拒绝链接与穿越</text>
+<text x="76" y="2602" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="1648">备份前停止写入以保证一致性；归档不加密，主密钥独立保管；SHA-256 是完整性校验，不是来源签名。</text>
+<rect x="48" y="2654" width="1704" height="310" rx="22" fill="#ffffff" stroke="#dce5ef" stroke-width="1"/>
+<rect x="72" y="2678" width="43" height="43" rx="13" fill="#7750b4" stroke="none" stroke-width="1"/>
+<text x="93.5" y="2707" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">08</text>
+<text x="130" y="2707" font-size="26" fill="#14243b" font-weight="700" text-anchor="start" data-max-width="1594">v1.0.0 · Round 0 底座与 Iter 01–14 升级</text>
+<text x="76" y="2745" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="1648">WAL 分段持久化 + 统一管线 + 级联/BoK + 声明核验 + 防火墙/Eval A/B + HITL/Demo</text>
+<text x="76" y="2786" font-size="22" fill="#2261c6" font-weight="650" text-anchor="start" data-max-width="392">底座 · 路由与加速</text>
+<text x="76" y="2823" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">WalSegmentedStore CRC32 WAL</text>
+<text x="76" y="2853" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">AgentEventBus + 拦截器管线</text>
+<text x="76" y="2883" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">Speculative Cascade + 质量门</text>
+<text x="76" y="2913" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">PromptPrefixPlanner + 边车编排</text>
+<text x="494" y="2786" font-size="22" fill="#087f82" font-weight="650" text-anchor="start" data-max-width="392">Coding · 深度闭环</text>
+<text x="494" y="2823" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">Best-of-K 隔离并行 + 盲臂评分</text>
+<text x="494" y="2853" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">Hunk Diff 局部合入与回滚</text>
+<text x="494" y="2883" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">6 语言符号图压缩 + Fork 恢复</text>
+<text x="494" y="2913" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">多语言解析 + Hybrid RAG / Stdio</text>
+<text x="912" y="2786" font-size="22" fill="#7750b4" font-weight="650" text-anchor="start" data-max-width="392">记忆 · 入库与核验</text>
+<text x="912" y="2823" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">HMMEM 自适应门控 + 冲突裁决</text>
+<text x="912" y="2853" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">DOCX / XLSX / HTML 批量入库</text>
+<text x="912" y="2883" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">ClaimGroundingVerifier 四态核验</text>
+<text x="912" y="2913" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">跨文档数值与极性矛盾检测</text>
+<text x="1330" y="2786" font-size="22" fill="#a56716" font-weight="650" text-anchor="start" data-max-width="392">安全 · 评测与体验</text>
+<text x="1330" y="2823" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">跨端 PII + RAG/MCP 注入防火墙</text>
+<text x="1330" y="2853" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">Eval Studio Bootstrap + McNemar</text>
+<text x="1330" y="2883" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">chaos_bench 混沌压测与背压加固</text>
+<text x="1330" y="2913" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">DAG HITL / Word-PDF / Demo / 日志</text>
+<text x="76" y="2944" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="1648">全套 v1.0.0 保持 0 新增外部依赖与既有默认关闭边界；离线基准、回环压测与静态 Demo 均不等价于线上模型准确率或 SLA。</text>
+<rect x="48" y="2996" width="1704" height="310" rx="22" fill="#ffffff" stroke="#dce5ef" stroke-width="1"/>
+<rect x="72" y="3020" width="43" height="43" rx="13" fill="#2261c6" stroke="none" stroke-width="1"/>
+<text x="93.5" y="3049" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle">09</text>
+<text x="130" y="3049" font-size="26" fill="#14243b" font-weight="700" text-anchor="start" data-max-width="1594">v1.1.0 · 十轮全场景能力闭环 (F01–F10)</text>
+<text x="76" y="3087" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="1648">Artifacts 画布 · Visual DAG · 语音/音视频 RAG · Browser Agent · Deep Research · 调度 · LSP/ACP · 团队分享</text>
+<text x="76" y="3128" font-size="22" fill="#2261c6" font-weight="650" text-anchor="start" data-max-width="392">画布与编排 · F01–F02</text>
+<text x="76" y="3165" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">Artifacts CSP 沙箱 + Hunk 修订</text>
+<text x="76" y="3195" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">.yangbin-workflow.json 校验导出</text>
+<text x="76" y="3225" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">拖拽有向无环图 + 节点 HITL</text>
+<text x="76" y="3255" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">统一 WAL 分段持久 &amp; 版本回溯</text>
+<text x="494" y="3128" font-size="22" fill="#087f82" font-weight="650" text-anchor="start" data-max-width="392">多模态与研究 · F03–F05</text>
+<text x="494" y="3165" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">.srt/.vtt/.lrc 时间戳字幕 RAG</text>
+<text x="494" y="3195" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">SSRF 白名单 DOM Box 浏览器</text>
+<text x="494" y="3225" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">有界研究树 + 跨源矛盾核验</text>
+<text x="494" y="3255" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">Word (.docx) / PDF 一键导出</text>
+<text x="912" y="3128" font-size="22" fill="#7750b4" font-weight="650" text-anchor="start" data-max-width="392">自治、编码与记忆 · F06–F08</text>
+<text x="912" y="3165" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">5 字段 Cron + HMAC + DLQ 重放</text>
+<text x="912" y="3195" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">Stdio LSP 桥接 &amp; Issue-&gt;PR 草案</text>
+<text x="912" y="3225" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">Session/Project/Global 3-Tier</text>
+<text x="912" y="3255" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">Obsidian Vault / JSON-LD 导出</text>
+<text x="1330" y="3128" font-size="22" fill="#a56716" font-weight="650" text-anchor="start" data-max-width="392">生态与团队协作 · F09–F10</text>
+<text x="1330" y="3165" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">IDE JSON-RPC 2.0 ACP Stdio 桥</text>
+<text x="1330" y="3195" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">飞书 / 钉钉 / Telegram 防重放</text>
+<text x="1330" y="3225" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">OWNER / EDITOR / VIEWER RBAC</text>
+<text x="1330" y="3255" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="392">PII 自动脱敏 /s/:token 快照</text>
+<text x="76" y="3286" font-size="17" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="1648">所有新引入高危通道（语音服务 / 浏览器操作 / 定时调度 / IM Webhook 网关）默认保持 fail-closed (false) 关闭。</text>
+<rect x="48" y="3338" width="1704" height="238" rx="20" fill="#eaf0f8" stroke="#d6e0ed" stroke-width="1"/>
+<text x="76" y="3382" font-size="26" fill="#14243b" font-weight="700" text-anchor="start">证据与交付边界</text>
+<text x="76" y="3427" font-size="21" fill="#2261c6" font-weight="650" text-anchor="start" data-max-width="510">工程回归</text>
+<text x="76" y="3458" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="510">Java / Node / Python + Vite 生产构建</text>
+<text x="76" y="3484" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="510">Real Chrome + 本地回环 / 确定性夹具</text>
+<text x="76" y="3510" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="510">CI 核心回归；冻结历史审计独立手动执行</text>
+<text x="642" y="3427" font-size="21" fill="#7750b4" font-weight="650" text-anchor="start" data-max-width="510">研究与真机结果</text>
+<text x="642" y="3458" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="510">离线合成基准、真实模型实测分别报告</text>
+<text x="642" y="3484" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="510">保留版本、样本量、负例及硬件条件</text>
+<text x="642" y="3510" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="510">不把历史指标移植为本版本生产 SLA</text>
+<text x="1208" y="3427" font-size="21" fill="#087f82" font-weight="650" text-anchor="start" data-max-width="516">运行与扩展</text>
+<text x="1208" y="3458" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="516">单实例服务基线 · 模型与边车按需配置</text>
+<text x="1208" y="3484" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="516">扩展工具 / 终端 / IM 网关默认关闭</text>
+<text x="1208" y="3510" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="516">公网 www.yangbinai.homes 维持 v0.5.0</text>
+<path d="M48 3612L1752 3612" stroke="#dfe6ee" fill="none"/>
+<text x="48" y="3652" font-size="20" fill="#14243b" font-weight="600" text-anchor="start" data-max-width="1704">课程 / 上游基础 + 个人工程扩展 · 保留 NOTICE.md 与 pi SDK 来源说明。</text>
+<text x="48" y="3690" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="1704">配置与验证证据：README.md · docs/V100-ITER01–14 · target/v110-final-audit.json</text>
+<text x="48" y="3726" font-size="18" fill="#53647a" font-weight="400" text-anchor="start" data-max-width="1704">图示反映当前源码结构与本地验证范围；不声明云端服务、外部 MCP 或任意模型始终可用。</text>
+<text x="1752" y="3762" font-size="13" fill="#6d7d92" font-weight="400" text-anchor="end">STANDARD-LIBRARY SVG  /  NO REMOTE ASSETS</text>
+</svg>

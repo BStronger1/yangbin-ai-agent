@@ -2,6 +2,9 @@ import readline from 'node:readline';
 import { runAgent } from './agent.mjs';
 import { sandboxStatus } from './sandbox.mjs';
 import { createRedactor } from './model-transport.mjs';
+import { KnowledgeSearchChannel } from './knowledge-tool.mjs';
+import { SkillLookupChannel } from './skill-tool.mjs';
+import { ExternalMcpChannel } from './external-mcp-tool.mjs';
 
 if (process.argv.includes('--check')) {
   try {
@@ -22,6 +25,9 @@ console.error = (...args) => diagnostic(...args.map(value => secretRedactor.text
 console.log = (...args) => console.error(...args);
 const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 const abort = new AbortController();
+const knowledge = new KnowledgeSearchChannel({send, signal:abort.signal});
+const skills = new SkillLookupChannel({send, signal:abort.signal});
+const externalMcp = new ExternalMcpChannel({send, signal:abort.signal});
 let active = false, finished = false, tools, session, gate, team;
 const allTools=new Set(), allSessions=new Set(), allGates=new Set();
 const redact = text => String(text).replaceAll(process.env.CODING_MODEL_API_KEY || '\0never', '[redacted]').slice(0, 12000);
@@ -30,7 +36,13 @@ input.on('line', line => {
   let command;
   try { if (line.length > 3 * 700000 + 256000) throw new Error('Command too large'); command = JSON.parse(line); if (command.type !== 'start' && line.length > 256000) throw new Error('Command too large'); }
   catch { send({ type: 'response', ok: false, error: 'Invalid JSON command' }); return; }
-  if (command.type === 'local_fs_result') {
+  if (command.type === 'knowledge_search_result') {
+    knowledge.accept(command);
+  } else if (command.type === 'skill_lookup_result') {
+    skills.accept(command);
+  } else if (command.type === 'external_mcp_result') {
+    externalMcp.accept(command);
+  } else if (command.type === 'local_fs_result') {
     for(const t of allTools)t.localResult?.(command);
   } else if (command.type === 'work_permission') {
     for(const t of allTools)t.workPermissions.get(command.requestId)?.(command.approved);
@@ -46,11 +58,14 @@ input.on('line', line => {
     send({ type: 'response', id: command.id, ok: true });
   } else if (command.type === 'start' && !active) {
     active = true;
+    knowledge.configure(command.hostCapabilities?.knowledgeSearch);
+    skills.configure(command.hostCapabilities?.skillLookupSupported);
+    externalMcp.configure(command.hostCapabilities?.externalMcpCall);
     const timeout = setTimeout(() => abort.abort(new Error('Turn exceeded 15 minute limit')), 900000);
-    runAgent(command, { emit, signal: abort.signal, onTools: value => { tools = value;allTools.add(value); }, onSession: value => { session = value;allSessions.add(value); }, onGate: value => { gate = value;allGates.add(value); },onTeam:value=>{team=value;} })
+    runAgent(command, { emit, signal: abort.signal, knowledgeSearch:knowledge.search.bind(knowledge), skillLookup:skills.lookup.bind(skills), externalMcpCall:externalMcp.call.bind(externalMcp), onTools: value => { tools = value;allTools.add(value); }, onSession: value => { session = value;allSessions.add(value); }, onGate: value => { gate = value;allGates.add(value); },onTeam:value=>{team=value;} })
       .then(() => send({ type: 'response', id: command.id, ok: true }))
       .catch(error => { const status = abort.signal.aborted ? 'CANCELLED' : 'FAILED'; emit({ type: 'status', status }); emit({ type: 'error', message: redact(error.message) }); send({ type: 'response', id: command.id, ok: false, error: redact(error.message) }); })
-      .finally(() => { finished = true; clearTimeout(timeout); input.close(); process.stdin.pause(); });
+      .finally(() => { finished = true; clearTimeout(timeout); knowledge.cancel(); skills.cancel(); externalMcp.cancel(); input.close(); process.stdin.pause(); });
   } else send({ type: 'response', id: command.id, ok: false, error: 'Unknown command or turn already started' });
 });
 input.on('close', () => { if (!finished) abort.abort(new Error('Input connection closed')); });

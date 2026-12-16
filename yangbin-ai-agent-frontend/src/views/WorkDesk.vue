@@ -5,11 +5,14 @@ import { useRoute, useRouter } from 'vue-router'
 import { api, errorMessage } from '../workspace-api'
 import { auth } from '../auth'
 import StudioIcon from '../components/StudioIcon.vue'
+import WorkDagCard from '../components/WorkDagCard.vue'
+import DeepResearchPanel from '../components/DeepResearchPanel.vue'
 import '../studio.css'
 const props = defineProps({ embeddedPartner: Object })
 const route = useRoute(), router = useRouter()
 const catalog = ref({skills:[],partners:[]}), runs = ref([]), run = ref(null), prompt = ref('')
 const exporting = ref(false)
+const executionMode = ref('single')
 const loading = ref(true), busy = ref(false), error = ref(''), notice = ref(''), uncertain = ref(false), search = ref(''), section = ref('tasks')
 const skillId = computed(() => props.embeddedPartner?.skillId || route.params.skillId || 'weekly-report')
 const skill = computed(() => catalog.value.skills.find(s => s.id === skillId.value && s.kind === 'TEXT'))
@@ -129,6 +132,10 @@ onBeforeUnmount(() => { alive = false; epoch++; controller?.abort(); exportContr
           <div class="capability-icon desk-avatar" :class="[skill.color,{'partner-avatar':partner}]"><span v-if="partner">{{ partner.initial }}</span><StudioIcon v-else :name="skill.icon" :size="32" /></div>
           <div><div class="desk-eyebrow">{{ skill.category }} / 你的专属工作空间</div><h1>{{ title }}</h1><p>{{ partner?.description || skill.description }}</p></div>
         </section>
+        <nav class="desk-execution-switch" aria-label="Work 执行方式"><button :aria-pressed="executionMode === 'single'" @click="executionMode = 'single'">单轮工作</button><button data-testid="work-dag-entry" :aria-pressed="executionMode === 'dag'" @click="executionMode = 'dag'">并行协作 · DAG</button><button data-testid="work-research-entry" :aria-pressed="executionMode === 'research'" @click="executionMode = 'research'">深度研究 · 证据矩阵</button></nav>
+        <WorkDagCard v-if="executionMode === 'dag'" />
+        <DeepResearchPanel v-else-if="executionMode === 'research'" />
+        <template v-else>
         <div v-if="isPresentation" class="narrative-entry"><div><strong>使用 NarrativePPT 完整工作台</strong><p>导入文档 · 听众与叙事规划 · 大纲审阅 · 逐页编辑 · 主题与 PPTX</p></div><RouterLink class="studio-btn primary" to="/presentation">打开演示工作台 →</RouterLink></div>
         <form class="work-composer" @submit.prevent="submit">
           <label class="sr-only" for="work-prompt">任务需求与材料</label>
@@ -153,12 +160,14 @@ onBeforeUnmount(() => { alive = false; epoch++; controller?.abort(); exportContr
         </section>
         <section v-else-if="section === 'automation'" class="studio-empty"><h2>暂未接入定时自动化</h2><p>当前由你提交需求后执行，已有任务会持续保留。</p></section>
         <section v-else-if="section === 'resources'" class="work-about"><h2>任务文稿</h2><p>已完成任务的文稿可以打开后复制或下载。</p><p v-if="!filteredRuns.some(r=>r.status==='SUCCEEDED')">暂无已完成的文稿。</p><button v-for="item in filteredRuns.filter(r=>r.status==='SUCCEEDED')" :key="item.id" class="work-history-row" @click="openRun(item)">{{item.title}} →</button></section>
-        <section v-else class="work-about"><h2>提供材料，获得一份可编辑的初稿</h2><p>{{ skill.instructions }}</p><div class="about-delivery"><StudioIcon name="document" :size="20" /><strong>{{ skill.output }}</strong></div><p>当前基于粘贴的文本生成，不自动访问网页或知识库，也不运行数据分析代码。{{ isPresentation ? '可将逐页内容导出为可编辑PPTX，讲稿写入演讲者备注；当前不生成图表或配图。' : '图片、视频与 PPTX 文件生成尚未接入此技能。' }}</p><p>每次提交使用当时的技能版本，任务记录保留原始输入与结果。伙伴是角色与工作方法的入口，当前不进行多 Agent 协作。</p></section>
+        <section v-else class="work-about"><h2>提供材料，获得一份可编辑的初稿</h2><p>{{ skill.instructions }}</p><div class="about-delivery"><StudioIcon name="document" :size="20" /><strong>{{ skill.output }}</strong></div><p>当前基于粘贴的文本生成，不自动访问网页或知识库，也不运行数据分析代码。{{ isPresentation ? '可将逐页内容导出为可编辑PPTX，讲稿写入演讲者备注；当前不生成图表或配图。' : '图片、视频与 PPTX 文件生成尚未接入此技能。' }}</p><p>每次提交使用当时的技能版本，任务记录保留原始输入与结果。切换到「并行协作」可使用最多 6 个角色节点的分工、知识检索与引用质检。</p></section>
+        </template>
       </template>
     </div>
   </main>
 </template>
 <style scoped>
+.desk-execution-switch{display:flex;gap:8px;margin-bottom:24px}.desk-execution-switch button{border:0;border-radius:8px;padding:9px 13px;background:#f4f6f8;color:#8491a1;font-size:12px}.desk-execution-switch button[aria-pressed="true"]{background:#e9f4ef;color:#347461}
 .embedded-desk{min-height:0}.embedded-desk .desk-body{padding:0;max-width:none}.embedded-desk .desk-section-bar{margin-top:50px}
 .narrative-entry{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;padding:20px;background:#f5f7ff;border:1px solid #e1e7fb;border-radius:14px;margin-bottom:22px}.narrative-entry strong{font-size:14px;color:#334568}.narrative-entry p{font-size:12px;color:#7a88a0;margin-top:9px;line-height:1.8}
 

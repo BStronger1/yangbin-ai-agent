@@ -11,6 +11,36 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class YangbinManus extends ToolCallAgent {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.yangbin.yangbinaiagent.security.PiiGuardService piiGuard;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.yangbin.yangbinaiagent.governance.TaskTraceStore traceStore;
+    private com.yangbin.yangbinaiagent.security.PiiGuardService.Summary piiGuardSummary;
+    private final String piiRequestId = java.util.UUID.randomUUID().toString().replace("-", "");
+    private com.yangbin.yangbinaiagent.security.PiiGuardService.Summary initialPiiSummary;
+    public void setInitialPiiSummary(com.yangbin.yangbinaiagent.security.PiiGuardService.Summary summary) { initialPiiSummary = summary; }
+    public void setPiiGuard(com.yangbin.yangbinaiagent.security.PiiGuardService guard) { this.piiGuard = guard; }
+    public void setTraceStore(com.yangbin.yangbinaiagent.governance.TaskTraceStore store) { this.traceStore = store; }
+    public com.yangbin.yangbinaiagent.security.PiiGuardService.Summary getPiiGuardSummary() { return piiGuardSummary; }
+    @Override protected org.springframework.ai.chat.prompt.Prompt inspectOutboundPrompt(org.springframework.ai.chat.prompt.Prompt prompt) {
+        try {
+            var inspected = com.yangbin.yangbinaiagent.security.PiiOutboundMessages.inspect(piiGuard, prompt.getInstructions());
+            piiGuardSummary = com.yangbin.yangbinaiagent.security.PiiGuardService.merge(initialPiiSummary, inspected.summary());
+            recordPiiSummary();
+            return new org.springframework.ai.chat.prompt.Prompt(inspected.messages(), prompt.getOptions());
+        } catch (com.yangbin.yangbinaiagent.security.PiiGuardService.BlockedException blocked) {
+            piiGuardSummary = blocked.result().summary(); recordPiiSummary(); throw blocked;
+        }
+    }
+    private void recordPiiSummary() {
+        String request = org.slf4j.MDC.get("requestId");
+        com.yangbin.yangbinaiagent.security.PiiOutboundMessages.trace(traceStore,
+                request != null && request.matches("[a-f0-9]{32}") ? request : piiRequestId, piiGuardSummary);
+        if (getTraceEmitter() != null && piiGuardSummary != null && !"pass".equals(piiGuardSummary.action())) {
+            try { getTraceEmitter().send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event().name("pii_guard").data(piiGuardSummary)); }
+            catch (java.io.IOException | IllegalStateException ignored) { /* Content-free UI annotation is optional. */ }
+        }
+    }
 
     public YangbinManus(ToolCallback[] allTools, ChatModel appChatModel) {
         super(allTools);

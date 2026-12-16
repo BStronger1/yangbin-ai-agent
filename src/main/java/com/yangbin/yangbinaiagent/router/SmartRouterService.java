@@ -5,6 +5,9 @@ import com.yangbin.yangbinaiagent.governance.TaskTraceStore;
 import com.yangbin.yangbinaiagent.models.ModelProfileService;
 import com.yangbin.yangbinaiagent.models.PrivateChatModels;
 import com.yangbin.yangbinaiagent.security.UserContext;
+import com.yangbin.yangbinaiagent.runtime.AgentExecutionPipeline;
+import com.yangbin.yangbinaiagent.runtime.AgentRuntimeEvent;
+import com.yangbin.yangbinaiagent.runtime.PipelineContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.model.ChatModel;
@@ -27,6 +30,12 @@ public class SmartRouterService {
     public void setGovernance(ModelGovernance governance) { this.governance = governance; }
     @Autowired(required = false) private TaskTraceStore traceStore;
     public void setTraceStore(TaskTraceStore traceStore) { this.traceStore = traceStore; }
+    private SpeculativeCascadeService cascadeService;
+    @Autowired(required = false)
+    public void setCascadeService(SpeculativeCascadeService cascadeService) { this.cascadeService = cascadeService; }
+    private AgentExecutionPipeline pipeline;
+    @Autowired(required = false)
+    public void setPipeline(AgentExecutionPipeline pipeline) { this.pipeline = pipeline; }
     private final Object state = new Object();
     private int consecutiveFailures;
     private long openUntil;
@@ -59,12 +68,12 @@ public class SmartRouterService {
     }
     public RouteOutcome route(String promptText, String mode, String requestedBudgetMode, ChatModel defaultModel) {
         if (!isEnabled()) return new RouteOutcome(defaultModel, null);
-        return routeInternal(promptText, requestedBudgetMode, null, defaultModel, false);
+        return routeWithPipeline(promptText, mode, requestedBudgetMode, null, defaultModel, false, null);
     }
     public RouteOutcome routeMultimodal(String promptText, String mode, String requestedBudgetMode,
             SmartRouterClient.MultimodalHint hint, ChatModel defaultModel) {
         if (!isMultimodalEnabled()) return new RouteOutcome(defaultModel, null);
-        return routeInternal(promptText, requestedBudgetMode, hint, defaultModel, true);
+        return routeWithPipeline(promptText, mode, requestedBudgetMode, hint, defaultModel, true, null);
     }
     /** The caller validates the original owner-scoped turn; this floor never bypasses routing guards. */
     public RouteOutcome routeMultimodalForRetry(String promptText, String mode, String requestedBudgetMode,
@@ -72,11 +81,39 @@ public class SmartRouterService {
         if (!Set.of("mm_local_vlm", "mm_cloud_vlm").contains(Objects.toString(minimumTier, "")))
             throw new IllegalArgumentException("Invalid multimodal retry tier");
         if (!isMultimodalEnabled()) return new RouteOutcome(defaultModel, null);
-        return routeInternal(promptText, requestedBudgetMode, hint, defaultModel, true, minimumTier);
+        return routeWithPipeline(promptText, mode, requestedBudgetMode, hint, defaultModel, true, minimumTier);
     }
-    private RouteOutcome routeInternal(String promptText, String requestedBudgetMode,
-            SmartRouterClient.MultimodalHint hint, ChatModel defaultModel, boolean multimodal) {
-        return routeInternal(promptText, requestedBudgetMode, hint, defaultModel, multimodal, null);
+    private RouteOutcome routeWithPipeline(String promptText, String mode, String requestedBudgetMode,
+            SmartRouterClient.MultimodalHint hint, ChatModel defaultModel, boolean multimodal, String minimumTier) {
+        String owner = currentUserId();
+        if (pipeline == null || owner == null)
+            return routeInternal(promptText, requestedBudgetMode, hint, defaultModel, multimodal, minimumTier);
+        var workspace = switch (Objects.toString(mode, "").toLowerCase(Locale.ROOT)) {
+            case "work" -> AgentRuntimeEvent.Workspace.WORK;
+            case "coding" -> AgentRuntimeEvent.Workspace.CODING;
+            case "agent" -> AgentRuntimeEvent.Workspace.AGENT;
+            default -> AgentRuntimeEvent.Workspace.CHAT;
+        };
+        String request = org.slf4j.MDC.get("requestId"), trace = org.slf4j.MDC.get("traceId");
+        var ctx = new PipelineContext(owner, AgentRuntimeEvent.validCorrelationId(request) ? request : null,
+                AgentRuntimeEvent.validCorrelationId(trace) ? trace : null, workspace, AgentRuntimeEvent.Stage.ROUTER);
+        var result = pipeline.execute(ctx, () -> {
+            var outcome = routeInternal(promptText, requestedBudgetMode, hint, defaultModel, multimodal, minimumTier);
+            var decision = outcome.decision();
+            ctx.publish(AgentRuntimeEvent.EventType.ROUTE_DECISION, Map.of("applied", decision.applied(),
+                    "shadowOnly", decision.shadowOnly(), "multimodal", multimodal,
+                    "fallback", decision.fallbackReason() != null, "latencyMs", decision.routerLatencyMs()));
+            return outcome;
+        });
+        return switch (result.decision().kind()) {
+            case ALLOW -> result.value();
+            case BLOCK -> throw new IllegalStateException("Routing blocked by policy");
+            case SHORT_CIRCUIT -> {
+                if (!(result.decision().payload() instanceof RouteOutcome outcome))
+                    throw new IllegalStateException("Invalid routing policy result");
+                yield outcome;
+            }
+        };
     }
     private RouteOutcome routeInternal(String promptText, String requestedBudgetMode,
             SmartRouterClient.MultimodalHint hint, ChatModel defaultModel, boolean multimodal, String minimumTier) {
@@ -176,6 +213,7 @@ public class SmartRouterService {
                 Map<String,Object> meta = new LinkedHashMap<>();
                 meta.put("tier", decision.tier()); meta.put("intent", decision.intent());
                 meta.put("modality", decision.routingModality());
+                meta.put("confidence", decision.confidence());
                 meta.put("latencyMs", decision.routerLatencyMs()); meta.put("shadowOnly", decision.shadowOnly());
                 meta.put("applied", decision.applied()); meta.put("fallback", decision.fallbackReason() != null);
                 traceStore.recordSpan(currentUserId(), org.slf4j.MDC.get("requestId"), "router", "routing", "SUCCEEDED",
@@ -215,6 +253,8 @@ public class SmartRouterService {
             Map<String,Object> result = new LinkedHashMap<>();
             result.put("enabled", isEnabled());
             result.put("multimodalEnabled", isMultimodalEnabled());
+            result.put("cascade", cascadeService == null ? SpeculativeCascadeService.CascadeStats.disabled()
+                    : cascadeService.currentUserStats());
             result.put("shadowOnly", effectiveShadow);
             result.put("globalShadowOnly", isShadowOnly());
             result.put("canaryActive", canaryActive);

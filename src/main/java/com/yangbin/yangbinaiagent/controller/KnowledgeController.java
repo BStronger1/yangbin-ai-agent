@@ -24,6 +24,10 @@ public class KnowledgeController {
    } catch(IllegalArgumentException|java.io.IOException missing){return ResponseEntity.notFound().build();}
  }
  @PostMapping(consumes="multipart/form-data") public Object upload(@RequestParam MultipartFile file)throws Exception{return docs().upload(file);}
+ @PostMapping(value="/ingest/batch", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+ public KnowledgeDocuments.BatchResult ingestBatch(@RequestParam("files") List<MultipartFile> files) throws java.io.IOException {
+   return docs().uploadBatch(files);
+ }
  @DeleteMapping("/{id}") public void delete(@PathVariable String id)throws Exception{docs().delete(id);}
  @PostMapping("/{id}/reindex") public Object reindex(@PathVariable String id)throws Exception{return docs().reindex(id);}
  public record CitationRequest(String answer,List<CitationVerifier.EvidenceChunk> chunks) {}

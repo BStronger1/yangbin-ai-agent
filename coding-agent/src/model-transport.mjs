@@ -1,6 +1,7 @@
 import { lookup } from 'node:dns/promises';
 import { isIP, BlockList } from 'node:net';
 import { Agent, fetch as providerFetch } from 'undici';
+import { PiiBlockedError, sanitizeRequestBody } from './outbound-pii-guard.mjs';
 
 const blockedV4 = new BlockList();
 for (const [address, prefix] of [['0.0.0.0',8],['10.0.0.0',8],['100.64.0.0',10],['127.0.0.0',8],['169.254.0.0',16],['172.16.0.0',12],['192.0.0.0',24],['192.0.2.0',24],['192.88.99.0',24],['192.168.0.0',16],['198.18.0.0',15],['198.51.100.0',24],['203.0.113.0',24],['224.0.0.0',3]]) blockedV4.addSubnet(address, prefix, 'ipv4');
@@ -36,9 +37,10 @@ export function createRedactor(secret) {
 }
 // Each TCP connection resolves and validates in its own lookup callback; fetch never re-resolves
 // the checked address. Redirects are rejected instead of forwarding credentials to another host.
-export function createModelTransport(baseUrl, { allowPrivate = false, apiKey, resolveHost = lookup } = {}) {
+export function createModelTransport(baseUrl, { allowPrivate = false, apiKey, resolveHost = lookup, piiGuard = null } = {}) {
   const base = new URL(baseUrl);
   const redactor = createRedactor(apiKey || '');
+  let lastPiiSummary = { action: 'pass', categories: [], redactedCount: 0 };
   const assertAddress = address => { if (!allowPrivate && !isPublicAddress(address)) throw new Error('Model endpoint must resolve to public IP addresses'); };
   let transientFailure = false;
   const transientCodes = new Set(['ECONNRESET','ETIMEDOUT','EAI_AGAIN','ECONNREFUSED',
@@ -64,12 +66,23 @@ export function createModelTransport(baseUrl, { allowPrivate = false, apiKey, re
   return {
     validate,
     get transientFailure() { return transientFailure; },
+    get lastPiiSummary() { return lastPiiSummary; },
     clearFailure() { transientFailure = false; },
     async fetch(input, init) {
       transientFailure = false;
       validate(input);
+      let effectiveInit = init;
+      if (piiGuard && init && typeof init.body === 'string') {
+        const guarded = typeof piiGuard.sanitizeRequestBody === 'function'
+          ? piiGuard.sanitizeRequestBody(init.body)
+          : sanitizeRequestBody(init.body, piiGuard);
+        lastPiiSummary = guarded.summary;
+        if (guarded.body !== init.body) {
+          effectiveInit = { ...init, body: guarded.body };
+        }
+      }
       try {
-        const response = await providerFetch(input, { ...init, redirect: 'manual', dispatcher });
+        const response = await providerFetch(input, { ...effectiveInit, redirect: 'manual', dispatcher });
         if (response.status >= 300 && response.status < 400) { await response.body?.cancel(); throw new Error('Model redirects are disabled'); }
         if (!response.ok) {
           const reader = response.body?.getReader(); let size = 0, chunks = [];
@@ -80,6 +93,7 @@ export function createModelTransport(baseUrl, { allowPrivate = false, apiKey, re
         }
         return response;
       } catch (error) {
+        if (error instanceof PiiBlockedError) throw error;
         transientFailure = transientCodes.has(error.code) || transientCodes.has(error.cause?.code);
         throw new Error(redactor.text(error.message));
       }

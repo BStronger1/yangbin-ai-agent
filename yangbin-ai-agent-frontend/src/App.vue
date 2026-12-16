@@ -1,4 +1,7 @@
 <script setup>
+import CommandPalette from './components/CommandPalette.vue'
+import WorkspaceInspectorDrawer from './components/WorkspaceInspectorDrawer.vue'
+import { provideWorkspaceTools } from './composables/workspaceTools'
 import WorkspaceNav from './components/WorkspaceNav.vue'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -8,13 +11,16 @@ const ready = ref(false), failed = ref(false)
 // Account changes destroy the cache and revoke the old device context.
 const workspaceOwner = computed(() => auth.user?.id || auth.user?.username || 'signed-out')
 useRouter().isReady().then(() => { ready.value = true }).catch(() => { failed.value = true })
+const { palette, inspector, snapshot } = provideWorkspaceTools()
 const reload = () => window.location.reload()
 </script>
 
 <template>
   <main v-if="!ready" class="app-loading" role="status" aria-live="polite"><strong>yangbin AI</strong><p>{{ failed ? '页面未能加载，请重新连接。' : '正在打开工作空间…' }}</p><button v-if="failed" @click="reload">重新连接</button></main>
   <template v-else>
-    <WorkspaceNav v-if="!$route.meta.public" />
+    <WorkspaceNav v-if="!$route.meta.public" @commands="palette = true" @inspect="inspector = true" />
+    <CommandPalette v-model="palette" @inspect="inspector = true" />
+    <WorkspaceInspectorDrawer v-model="inspector" :snapshot="snapshot" />
     <div :class="{ 'app-content': !$route.meta.public }"><router-view v-slot="{ Component }"><KeepAlive :key="workspaceOwner" include="CodingWorkspace" :max="2"><component :is="Component" :key="$route.path === '/super-agent' ? 'legacy-manus' : $route.path === '/coding' ? 'coding' : $route.matched[0]?.path" /></KeepAlive></router-view></div>
   </template>
 </template>

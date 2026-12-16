@@ -1,0 +1,26 @@
+{
+  "name": "yangbin-code-vscode-acp",
+  "displayName": "Yangbin AI Code & ACP Bridge",
+  "version": "1.1.0",
+  "publisher": "yangbin-ai-agent",
+  "engines": { "vscode": "^1.95.0" },
+  "description": "Zero-dependency ACP stdio client bridge connecting VS Code / JetBrains to yangbin-code symbol-graph and PR diff review.",
+  "acp": {
+    "transport": "stdio-jsonrpc-2.0",
+    "command": "node",
+    "args": ["bin/yangbin-code.mjs", "acp"],
+    "methods": [
+      "initialize",
+      "workspace/symbol",
+      "workspace/context",
+      "diff/review",
+      "shutdown"
+    ]
+  },
+  "contributes": {
+    "commands": [
+      { "command": "yangbinCode.analyzeContext", "title": "Yangbin AI: Graph-RAG Context Subgraph" },
+      { "command": "yangbinCode.reviewDiff", "title": "Yangbin AI: Hunk-Anchored PR Diff Review" }
+    ]
+  }
+}

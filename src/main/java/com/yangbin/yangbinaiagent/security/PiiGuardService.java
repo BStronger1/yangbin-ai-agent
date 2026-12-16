@@ -9,8 +9,23 @@ import java.util.regex.Pattern;
 /** Deterministic, in-memory pre-send inspection. Never logs or persists supplied text. */
 @Service
 public class PiiGuardService {
-    @Value("${app.security.pii-guard.mode:audit}") private String mode = "audit";
+    @Value("${app.security.pii-guard.mode:audit}") private volatile String mode = "audit";
+    @Value("${app.security.pii-guard.outbound-enabled:false}") private volatile boolean outboundEnabled;
+    public static final String BLOCKED_MESSAGE = "安全保护已阻止发送：消息包含密钥或个人敏感信息，请移除敏感内容后重试。本次未调用上游模型。";
     public record Finding(String category, int count, String maskedSample) {}
+    public record Summary(String action, List<String> categories, int redactedCount) {
+        public Summary { categories = List.copyOf(categories); }
+    }
+    public record OutboundResult(String action, String sanitizedText, List<Finding> findings, int redactedCount) {
+        public OutboundResult { findings = List.copyOf(findings); }
+        public Summary summary() { return new Summary(action, findings.stream().map(Finding::category).distinct().toList(), redactedCount); }
+    }
+    /** Contains only a sanitized result; exception messages never contain submitted text. */
+    public static final class BlockedException extends RuntimeException {
+        private final OutboundResult result;
+        public BlockedException(OutboundResult result) { super(BLOCKED_MESSAGE); this.result = result; }
+        public OutboundResult result() { return result; }
+    }
     public record ScanResult(String mode, boolean detected, boolean hasSecrets, boolean hasPii,
                              String sanitizedText, List<Finding> findings) {}
     private record Rule(String category, boolean secret, Pattern pattern, Predicate<String> valid) {}
@@ -30,12 +45,39 @@ public class PiiGuardService {
     public void setMode(String mode) {
         validateMode(mode); this.mode = mode;
     }
+    public void setOutboundEnabled(boolean enabled) { outboundEnabled = enabled; }
+    public boolean isOutboundEnabled() { return outboundEnabled; }
+    /** Checks the entire outbound text in memory, including large assembled history; never truncates it. */
+    public OutboundResult inspectOutbound(String text) {
+        Objects.requireNonNull(text, "text");
+        String currentMode = mode;
+        if (!outboundEnabled || "off".equals(currentMode)) return new OutboundResult("pass", text, List.of(), 0);
+        var scan = inspect(text, currentMode);
+        String action = !scan.detected() ? "pass" : switch (currentMode) {
+            case "redact" -> "redacted"; case "block" -> "blocked"; default -> "audit_flagged";
+        };
+        int count = "redacted".equals(action) ? mergedMatchCount(text) : 0;
+        var result = new OutboundResult(action, scan.sanitizedText(), scan.findings(), count);
+        if ("blocked".equals(action)) throw new BlockedException(result);
+        return result;
+    }
+    public static Summary merge(Summary first, Summary second) {
+        if (first == null) return second; if (second == null) return first;
+        var categories = new LinkedHashSet<>(first.categories()); categories.addAll(second.categories());
+        var priority = List.of("pass", "audit_flagged", "redacted", "blocked");
+        String action = priority.indexOf(first.action()) >= priority.indexOf(second.action()) ? first.action() : second.action();
+        return new Summary(action, List.copyOf(categories), first.redactedCount() + second.redactedCount());
+    }
     private static void validateMode(String value) {
-        if (!Set.of("off", "audit", "redact").contains(Objects.toString(value, ""))) throw new IllegalArgumentException("Invalid PII guard mode");
+        if (!Set.of("off", "audit", "redact", "block").contains(Objects.toString(value, ""))) throw new IllegalArgumentException("Invalid PII guard mode");
     }
     public ScanResult scan(String text) {
         String currentMode = mode; validateMode(currentMode);
         if (text == null || text.length() > 24_000) throw new IllegalArgumentException("Text must contain at most 24000 characters");
+        return inspect(text, currentMode);
+    }
+    private ScanResult inspect(String text, String currentMode) {
+        validateMode(currentMode);
         if (currentMode.equals("off")) return new ScanResult(currentMode, false, false, false, text, List.of());
         var findings = new ArrayList<Finding>(); var matches = new ArrayList<Match>(); boolean secrets = false, pii = false;
         for (var rule : RULES) {
@@ -47,7 +89,7 @@ public class PiiGuardService {
             }
         }
         String sanitized = text;
-        if (currentMode.equals("redact") && !matches.isEmpty()) {
+        if ((currentMode.equals("redact") || currentMode.equals("block")) && !matches.isEmpty()) {
             matches.sort(Comparator.comparingInt(Match::start)); var result = new StringBuilder(); int cursor = 0;
             int start = matches.getFirst().start(), end = matches.getFirst().end();
             for (int i = 1; i < matches.size(); i++) {
@@ -58,6 +100,13 @@ public class PiiGuardService {
             sanitized = result.append(text, cursor, start).append("[REDACTED]").append(text, end, text.length()).toString();
         }
         return new ScanResult(currentMode, !findings.isEmpty(), secrets, pii, sanitized, List.copyOf(findings));
+    }
+    private static int mergedMatchCount(String text) {
+        var matches = new ArrayList<Match>();
+        for (var rule : RULES) { var matcher = rule.pattern().matcher(text); while (matcher.find()) if (rule.valid().test(matcher.group())) matches.add(new Match(matcher.start(), matcher.end())); }
+        matches.sort(Comparator.comparingInt(Match::start)); int count = 0, end = -1;
+        for (var match : matches) { if (match.start() > end) count++; end = Math.max(end, match.end()); }
+        return count;
     }
     private static boolean validResidentId(String value) {
         try {

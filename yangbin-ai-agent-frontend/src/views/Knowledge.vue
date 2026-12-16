@@ -1,6 +1,7 @@
 <script setup>
 import {ref,watch,nextTick,onBeforeUnmount} from 'vue'
 import WorkspaceLayout from '../components/WorkspaceLayout.vue'
+import VoiceControlBar from '../components/VoiceControlBar.vue'
 import {api,errorMessage} from '../workspace-api'
 import {auth} from '../auth'
 const documents=ref([]),selected=ref(null),file=ref(null),fileInput=ref(null),error=ref(''),busy=ref(false),searching=ref(false),query=ref(''),results=ref(null),elapsed=ref(0),evaluation=ref(null),evaluating=ref(false)
@@ -84,7 +85,7 @@ const state=s=>({READY:'已索引',INDEXING:'索引中',FAILED:'失败'}[s]||s)
    <aside>
     <section class="panel">
      <h2>添加文档</h2><p class="muted">支持 UTF-8 Markdown / TXT、PDF、PNG / JPG 图片。启用解析服务后可识别扫描页、表格和图表；图片也可使用 OCR 服务。单文件不超过 1 MB，文本不超过 60000 字符。</p>
-     <label>选择文件<input ref="fileInput" type="file" accept=".md,.txt,.pdf,.png,.jpg,.jpeg" @change="file=$event.target.files[0]" :disabled="busy"></label>
+     <label>选择文件<input ref="fileInput" type="file" accept=".md,.txt,.srt,.vtt,.lrc,.pdf,.png,.jpg,.jpeg" @change="file=$event.target.files[0]" :disabled="busy"></label>
      <button @click="upload" :disabled="busy||!file">{{busy?'正在处理…':'上传并建立索引'}}</button>
     </section>
     <section class="panel">
@@ -96,6 +97,7 @@ const state=s=>({READY:'已索引',INDEXING:'索引中',FAILED:'失败'}[s]||s)
    <div>
     <section class="panel">
      <div class="row retrieval-heading"><h2>检索测试</h2><span class="badge retrieval-mode" data-testid="retrieval-mode">{{modeLabel(results?.length?(results[0].retrievalMode || 'dense_only'):retrievalMode)}}</span></div>
+     <VoiceControlBar :sample-text="results?.[0]?.content || ''" @transcript="query = $event" />
      <form @submit.prevent="search">
       <label>检索方式<select v-model="retrievalMode" data-testid="retrieval-mode-select"><option value="hybrid_rrf_rerank">混合+重排</option><option value="hybrid_rrf">混合 RRF</option><option value="dense_only">仅向量</option></select></label>
       <label>资料模态<select v-model="modality" data-testid="modality-select"><option value="all">全部模态</option><option value="text">正文</option><option value="table">表格</option><option value="figure">图表</option><option value="ocr_page">扫描页</option></select></label>
@@ -106,7 +108,7 @@ const state=s=>({READY:'已索引',INDEXING:'索引中',FAILED:'失败'}[s]||s)
       <p class="muted" style="margin-top:16px">返回 {{results.length}} 条 · {{elapsed}} ms</p>
       <p v-if="!results.length" class="notice">未找到相关资料。可以补充文档或换一种问法。</p>
       <article v-for="(item,i) in results" :key="i" class="result">
-       <h3>[资料{{i+1}}] {{item.source}}</h3><div class="result-badges"><span class="badge">相似度 {{scoreLabel(item.score)}}</span><span class="badge" data-testid="result-modality">{{modalityLabel(item.modality)}}</span><span v-if="Number(item.pageNo)>0" class="badge" data-testid="result-page">第 {{item.pageNo}} 页</span></div>
+       <h3>[资料{{i+1}}] {{item.source}}</h3><div class="result-badges"><span class="badge">相似度 {{scoreLabel(item.score)}}</span><span class="badge" data-testid="result-modality">{{modalityLabel(item.modality)}}</span><span v-if="Number(item.pageNo)>0" class="badge" data-testid="result-page">第 {{item.pageNo}} 页</span><span v-if="/^\[\d{2}:\d{2}-\d{2}:\d{2}\]$/.test(item.caption || '')" class="badge" data-testid="result-timestamp">{{item.caption}}</span></div>
        <p v-if="item.sectionHeading" class="section-heading" data-testid="result-section">章节：{{item.sectionHeading}}</p>
        <div v-if="item.bm25Score!=null || item.denseScore!=null" class="channel-scores" data-testid="result-scores" aria-label="检索通道得分"><span>BM25 {{scoreLabel(item.bm25Score)}}</span><span>向量 {{scoreLabel(item.denseScore)}}</span><span>综合 {{scoreLabel(item.score)}}</span></div>
        <p>{{item.content}}</p>

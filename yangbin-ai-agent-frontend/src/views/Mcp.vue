@@ -2,6 +2,8 @@
 import {ref,computed,watch,onBeforeUnmount} from 'vue'
 import {useRouter} from 'vue-router'
 import WorkspaceLayout from '../components/WorkspaceLayout.vue'
+import ExternalMcpServers from '../components/ExternalMcpServers.vue'
+import BrowserAgentPanel from '../components/BrowserAgentPanel.vue'
 import {api,errorMessage} from '../workspace-api'
 import {auth} from '../auth'
 const router=useRouter(),catalog=ref({tools:[],status:'UNAVAILABLE'}),selected=ref(null),query=ref(''),error=ref(''),busy=ref(false),loading=ref(false),result=ref(null),history=ref([]),partners=ref([]),partner=ref('office'),mode=ref('form'),fields=ref({}),argumentsText=ref('{}'),pending=ref(null)
@@ -43,9 +45,11 @@ onBeforeUnmount(()=>{epoch++;controller.abort();clearTimeout(poll)})
 </script>
 <template>
  <WorkspaceLayout title="MCP 工具工作台" description="发现工具、验证参数、保存调用结果，再交给工作伙伴继续处理。">
+  <ExternalMcpServers />
+  <BrowserAgentPanel />
   <div v-if="error" class="error" role="alert">{{error}}</div>
   <div class="notice"><strong data-testid="mcp-status">{{statusLabel}} · {{tools.length}} 项</strong><p>{{catalog.note||'正在读取已配置服务'}}</p><small v-if="catalog.checkedAt">发现状态更新时间：{{new Date(catalog.checkedAt).toLocaleString()}} · 手动调用最长等待 {{Math.round((catalog.timeoutMs||30000)/1000)}} 秒</small></div>
-  <div class="workspace-grid mcp-grid"><aside class="panel"><div class="row"><h2>工具目录</h2><button class="secondary" @click="refresh" :disabled="locked||loading">{{loading?'读取中…':'刷新'}}</button></div><input v-model="query" aria-label="搜索 MCP 工具" placeholder="搜索名称或说明"><button v-for="tool in filtered" :key="tool.name" class="item" :class="{active:selected?.name===tool.name}" :disabled="locked" @click="choose(tool)">{{tool.name.replace('yangbin_ai_agent_knowledge_','')}}<span>{{tool.description}}</span><small>{{tool.testable?'只读调用':'仅展示 · 未开放手动调用'}}</small></button><p v-if="!filtered.length&&!loading" class="muted">{{tools.length?'没有匹配的工具':'未发现工具，请检查服务配置后刷新。'}}</p><p class="muted">此页管理已由维护者配置的 MCP 服务。添加服务器或更改凭据需要部署配置，当前不支持网页安装任意服务。</p></aside>
+  <div class="workspace-grid mcp-grid"><aside class="panel"><div class="row"><h2>工具目录</h2><button class="secondary" @click="refresh" :disabled="locked||loading">{{loading?'读取中…':'刷新'}}</button></div><input v-model="query" aria-label="搜索 MCP 工具" placeholder="搜索名称或说明"><button v-for="tool in filtered" :key="tool.name" class="item" :class="{active:selected?.name===tool.name}" :disabled="locked" @click="choose(tool)">{{tool.name.replace('yangbin_ai_agent_knowledge_','')}}<span>{{tool.description}}</span><small>{{tool.testable?'只读调用':'仅展示 · 未开放手动调用'}}</small></button><p v-if="!filtered.length&&!loading" class="muted">{{tools.length?'没有匹配的工具':'未发现工具，请检查服务配置后刷新。'}}</p><p class="muted">下方为内置 MCP 工具。账号专属服务可在上方「外部 MCP 服务挂载」中配置。</p></aside>
   <div><section v-if="selected" class="panel"><h2 style="overflow-wrap:anywhere">{{selected.name}}</h2><p>{{selected.description}}</p><p class="muted">{{selected.scope}}</p><details><summary>参数定义</summary><pre>{{schema?JSON.stringify(schema,null,2):'参数定义无法解析'}}</pre></details>
    <form @submit.prevent="run(false)"><div class="row"><h3>调用参数</h3><button v-if="mode==='form'&&simple" type="button" class="secondary" @click="changeMode" :disabled="locked">切换 JSON</button></div>
     <template v-if="mode==='form'&&simple"><label v-for="[key,s] in properties" :key="key">{{key}} {{schema.required?.includes(key)?'（必填）':'（可选）'}}<small>{{s.description}}</small><select v-if="s.enum||s.type==='boolean'" v-model="fields[key]" :aria-label="key" :disabled="locked"><option value="">请选择</option><option v-for="choice in s.enum||['true','false']" :key="String(choice)" :value="String(choice)">{{choice}}</option></select><input v-else v-model="fields[key]" :aria-label="key" :type="['integer','number'].includes(s.type)?'number':'text'" :step="s.type==='integer'?1:'any'" :maxlength="Math.min(s.maxLength||8000,8000)" :disabled="locked" :placeholder="key==='filename'?'先运行 listKnowledgeDocuments 获取准确文件名':''"></label><p v-if="!properties.length" class="muted">此工具无需参数。</p></template>

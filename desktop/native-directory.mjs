@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash, randomUUID} from 'node:crypto';
 import {ToolRuntime, readPage} from '../coding-agent/src/tools.mjs';
-import {LocalDirectory, localPath, mutationError} from '../yangbin-ai-agent-frontend/src/local-directory.js';
+import {LocalDirectory, localPath, mutationError, policyMutationText} from '../yangbin-ai-agent-frontend/src/local-directory.js';
 import {nativePublicTest, nativePublicTestHash} from '../coding-agent/src/native-public-tests.mjs';
 
 // Adapt the existing conflict-aware file API to a directory explicitly selected
@@ -94,6 +94,13 @@ class NativeDirectory extends LocalDirectory {
   constructor(handle, resolve) { super(handle); this.resolve = resolve; this.versions = new Map(); }
   async beginTurn() { await super.beginTurn(); this.versions.clear(); }
   disconnect() { super.disconnect(); this.versions.clear(); }
+  async policyPrepare({operation, arguments:args}) {
+    await this.ready();
+    let bytes = null;
+    try { bytes = (await this.contents(args.path)).bytes; } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const after = policyMutationText(operation, args, bytes === null ? null : decode(bytes), maxFileBytes);
+    return JSON.stringify({version:1, bytesWritten:Buffer.byteLength(after), beforeHash:bytes === null ? null : digest(bytes)});
+  }
   async contents(name) {
     localPath(name);
     const target = await this.resolve(name);
@@ -163,6 +170,11 @@ class NativeDirectory extends LocalDirectory {
     let receipt={effect:'NO_EFFECT',phase:'VALIDATING'};
     try {
       await this.ready();
+      if (['write','edit'].includes(operation) && Object.hasOwn(args, 'policyBeforeHash')) {
+        let bytes = null;
+        try { bytes = (await this.contents(args.path)).bytes; } catch (error) { if (error.code !== 'ENOENT') throw error; }
+        if (args.policyBeforeHash !== (bytes === null ? null : digest(bytes))) throw new Error('策略预检后文件已变化，请重新读取');
+      }
       if (operation === 'ping') return JSON.stringify({repoTools:true, publicTests:Boolean(this.testEnvironment)});
       if (this.testEnvironment && operation === 'test_snapshot') return nativePublicTestHash(this.testEnvironment);
       if (this.testEnvironment && operation === 'verify_tests') {

@@ -1,0 +1,26 @@
+name: Historical frozen audit
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  historical:
+    name: Historical frozen snapshots (independent)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.19.0'
+      - name: Verify historical frozen contracts on their common baseline without models
+        shell: bash
+        run: |
+          historical="$RUNNER_TEMP/m031-historical-baseline"
+          # The source freeze records original Windows CRLF bytes. Restore the
+          # unchanged baseline using its original checkout mode; do not refreeze.
+          git -c core.autocrlf=true worktree add --detach "$historical" 2f7a8d306638face8970a97152c709ff5f0c7193
+          npm ci --ignore-scripts --prefix "$historical/coding-agent"
+          cd "$historical"
+          node --test evaluation/memory-m029/*.test.mjs evaluation/memory-m030/*.test.mjs evaluation/memory-m030-unrun/*.test.mjs

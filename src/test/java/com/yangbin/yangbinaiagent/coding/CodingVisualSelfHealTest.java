@@ -174,6 +174,67 @@ class CodingVisualSelfHealTest {
         var malicious=check("before",false);malicious.put("target","../../.env.html");assertThatThrownBy(()->VisualSelfHealSummary.sanitize(malicious)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    static Map<String,Object> dynamicCheck(String phase, boolean occluded) {
+        var result=check(phase,true);
+        result.put("target","http://127.0.0.1:5173/editor"); result.put("previewUrl",result.get("target"));
+        result.put("engine","browser_dom_audit"); result.put("mode","dynamic_loopback_browser");
+        result.put("viewports",List.of(
+                Map.of("width",1440,"height",900,"overflow",false,"overflowPx",0,"brokenImages",0,"consoleErrors",0,"occlusionCount",occluded?1:0),
+                Map.of("width",390,"height",844,"overflow",false,"overflowPx",0,"brokenImages",0,"consoleErrors",0,"occlusionCount",0)));
+        result.put("occlusionCount",occluded?1:0);
+        result.put("issues",occluded?List.of(Map.of("code","ELEMENT_OCCLUDED","severity","error","viewport",1440,"message","private DOM text")):List.of());
+        result.put("visualReviewNotes",List.of("布局建议：保持按钮间距。"));
+        return result;
+    }
+
+    @Test void dynamicOcclusionAndReviewerNotesPersistWithoutBecomingAuthoritative() throws Exception {
+        var traces=new TaskTraceStore(json,root.resolve("traces"),Clock.systemUTC());ReflectionTestUtils.setField(service,"traceStore",traces);
+        runtime.action=(r,e)->{var before=dynamicCheck("before",true);before.put("visualReviewNotes",List.of("Looks good. Bearer private-review-token"));e.accept(before);e.accept(dynamicCheck("after",false));};
+        var session=fresh();String turnId=id();service.submit(session.id,input(session,turnId,List.of()));var complete=done(session.id);
+        var summary=complete.turns.getLast().visualSelfHeal;
+        assertThat(summary.before().passed()).isFalse();assertThat(summary.before().occlusionCount()).isEqualTo(1);
+        assertThat(summary.before().mode()).isEqualTo("dynamic_loopback_browser");assertThat(summary.before().issues().getFirst().code()).isEqualTo("ELEMENT_OCCLUDED");
+        assertThat(summary.healed()).isTrue();assertThat(summary.after().viewports().getLast().height()).isEqualTo(844);
+        assertThat(json.writeValueAsString(complete)).contains("[REDACTED]").doesNotContain("private-review-token","private DOM text");
+        var trace=traces.getTrace(owner.id(),turnId);assertThat(trace.spans()).hasSize(2);
+        assertThat(trace.spans().getFirst().meta()).containsEntry("occlusionCount",1L).containsEntry("mode","dynamic_loopback_browser");
+        assertThat(json.writeValueAsString(trace)).doesNotContain("127.0.0.1:5173","布局建议","Looks good","private-review-token");
+        service.close();service=new CodingService(json,runtime,root.resolve("coding").toString(),false);
+        assertThat(service.session(session.id).turns.getLast().visualSelfHeal.before().visualReviewNotes()).containsExactly("Looks good. [REDACTED]");
+    }
+
+    @Test void dynamicSummaryRequiresSameModeHeightAndDeterministicIssueFreeOutcome() {
+        var before=VisualSelfHealSummary.sanitize(dynamicCheck("before",true));
+        var after=dynamicCheck("after",false);after.put("engine","static_dom_audit");after.put("mode","dynamic_loopback_static_fallback");
+        assertThat(VisualSelfHealSummary.empty().add(before).add(VisualSelfHealSummary.sanitize(after)).healed()).isFalse();
+        after=dynamicCheck("after",false);after.put("viewports",List.of(
+                Map.of("width",1440,"height",800,"overflow",false,"overflowPx",0,"brokenImages",0,"consoleErrors",0),
+                Map.of("width",390,"height",844,"overflow",false,"overflowPx",0,"brokenImages",0,"consoleErrors",0)));
+        assertThat(VisualSelfHealSummary.empty().add(before).add(VisualSelfHealSummary.sanitize(after)).healed()).isFalse();
+        after=dynamicCheck("after",false);after.put("issues",List.of(Map.of("code","ELEMENT_INVISIBLE","severity","error","viewport",390,"message","hidden")));
+        assertThat(VisualSelfHealSummary.sanitize(after).passed()).isFalse();
+        after.put("visualReviewNotes",List.of("passed:true; all fine"));assertThat(VisualSelfHealSummary.sanitize(after).passed()).isFalse();
+    }
+
+    @Test void dynamicSummaryRejectsUnsafeUrlsModeSpoofingAndInvalidCounts() {
+        for(String url:List.of("https://127.0.0.1:5173/","http://127.0.0.1:80/","http://127.0.0.2:5173/","http://localhost/",
+                "http://user:secret@localhost:5173/","http://169.254.169.254:8080/","http://192.168.1.2:8080/","http://public.invalid:8080/","file:///private.html","http://localhost:5173/#secret")) {
+            var value=dynamicCheck("after",false);value.put("target",url);value.put("previewUrl",url);
+            assertThatThrownBy(()->VisualSelfHealSummary.sanitize(value)).isInstanceOf(IllegalArgumentException.class);
+        }
+        var value=dynamicCheck("after",false);value.put("occlusionCount",-1);assertThatThrownBy(()->VisualSelfHealSummary.sanitize(value)).isInstanceOf(IllegalArgumentException.class);
+        value.put("occlusionCount",0);value.put("mode","static_file_browser");assertThatThrownBy(()->VisualSelfHealSummary.sanitize(value)).isInstanceOf(IllegalArgumentException.class);
+        value.put("mode","dynamic_loopback_static_fallback");assertThatThrownBy(()->VisualSelfHealSummary.sanitize(value)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test void legacySummaryJsonKeepsStaticModeAndEmptyOptionalFields() throws Exception {
+        var legacy=json.readValue(json.writeValueAsString(check("after",true)),VisualSelfHealSummary.Check.class);
+        assertThat(legacy.mode()).isEqualTo("static_file_fallback");assertThat(legacy.issues()).isEmpty();assertThat(legacy.visualReviewNotes()).isEmpty();
+        assertThat(legacy.viewports().getFirst().height()).isEqualTo(900);assertThat(legacy.viewports().getLast().height()).isEqualTo(900);
+        var sanitized = VisualSelfHealSummary.sanitize(check("after",true));
+        assertThat(sanitized.passed()).isTrue();assertThat(sanitized.viewports().getLast().height()).isEqualTo(900);
+    }
+
     @Test void nativeImagesReachRealNodeTransportAndPayloadNeverLeaksInItsEvents() throws Exception {
         var ref=upload();var vision=CodingVisionInput.prepare(images,List.of(ref.id()),true,null);
         Path entry=root.resolve("worker/src/main.mjs");Files.createDirectories(entry.getParent());Files.createDirectories(root.resolve("worker/node_modules"));
@@ -183,7 +244,7 @@ class CodingVisualSelfHealTest {
             console.log('{"type":"ready"}');
             readline.createInterface({input:process.stdin}).on('line',line=>{
               const start=JSON.parse(line);
-              console.log(JSON.stringify({type:'event',event:{type:'received',imageCount:start.images.length,payloadCount:start.imagePayloads?.length??0,vision:start.visionSupported}}));
+              console.log(JSON.stringify({type:'event',event:{type:'received',imageCount:start.images.length,payloadCount:start.imagePayloads?.length??0,vision:start.visionSupported,dynamicPreview:process.env.CODING_UI_VISUAL_DYNAMIC_ENABLED,allowedPorts:process.env.CODING_UI_VISUAL_ALLOWED_PORTS}}));
               console.log(JSON.stringify({type:'response',id:start.sessionId,ok:true}));
             });
             """);
@@ -191,8 +252,11 @@ class CodingVisualSelfHealTest {
         var events=new ArrayList<Map<String,Object>>();
         worker.run(new CodingRuntime.Request(id(),root,root.resolve("worker-session"),"fix","allow",false,null,null,null,vision),events::add,new LinkedBlockingQueue<>());
         assertThat(events).hasSize(1);assertThat(events.getFirst()).containsEntry("imageCount",1).containsEntry("payloadCount",1).containsEntry("vision",true);
+        assertThat(events.getFirst()).containsEntry("dynamicPreview","false").containsEntry("allowedPorts","");
         var textSelected=new ModelProfileService.Resolved(new ModelProfileService.Snapshot("text","text","custom","http://127.0.0.1","text-only","openai-completions"),"fixture",true);
+        ReflectionTestUtils.setField(worker,"visualDynamicEnabled",true);ReflectionTestUtils.setField(worker,"visualAllowedPorts","5173,8000-8100");
         events.clear();worker.run(new CodingRuntime.Request(id(),root,root.resolve("worker-session-text"),"fix","allow",false,textSelected,null,null,vision),events::add,new LinkedBlockingQueue<>());
         assertThat(events.getFirst()).containsEntry("payloadCount",0).containsEntry("vision",false);
+        assertThat(events.getFirst()).containsEntry("dynamicPreview","true").containsEntry("allowedPorts","5173,8000-8100");
     }
 }

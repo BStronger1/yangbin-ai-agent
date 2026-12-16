@@ -32,6 +32,12 @@ await page.route('**/*',async route=>{
   else if(p==='/api/ai/coding/sessions')data=owner==='owner-a'?[coding]:[];
   else if(p===`/api/ai/coding/projects/${project.id}/files`)data=wrote?[{path:'review.txt',size:9}]:[];
   else if(p===`/api/ai/coding/projects/${project.id}/file`)data={path:'review.txt',content:'verified\n'};
+  else if(p===`/api/ai/coding/projects/${project.id}/turns/${rid}/events`){
+   // Wave 4 streams the existing turn before falling back to polling on close.
+   // Keep this legacy workspace fixture on the same endpoint contract.
+   const snapshot={...coding.turns[0],projectId:project.id,sessionId:sid,revision:coding.revision,seq:coding.events.at(-1)?.seq||0,initial:true,events:coding.events};
+   return route.fulfill({contentType:'text/event-stream',body:'event: turn_state\ndata: '+JSON.stringify(snapshot)+'\n\n'});
+  }
   else if(p.startsWith('/api/ai/coding/sessions/')){
    const operation=p.split('/')[6];if(owner!=='owner-a'){status=404;data={message:'会话不存在'}}
    else if(operation==='approvals'){calls.push({kind:'approval'});wrote=true;coding.status='SUCCEEDED';coding.turns[0].status='SUCCEEDED';coding.events.push({seq:2,turnId:rid,type:'approval_resolved',approvalId:approval},{seq:3,turnId:rid,type:'text_delta',delta:'文件已保存'});data=coding;}

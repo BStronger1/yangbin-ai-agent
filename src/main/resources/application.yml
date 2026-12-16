@@ -1,8 +1,8 @@
 spring:
   servlet:
     multipart:
-      max-file-size: 1MB
-      max-request-size: 2MB
+      max-file-size: 5MB
+      max-request-size: 6MB
   application:
     name: yangbin-ai-agent
   profiles:
@@ -72,6 +72,14 @@ logging:
   level:
     org.springframework.ai: INFO
 app:
+  coding:
+    best-of-k-enabled: false
+    best-of-k-max-k: 3
+  mcp:
+    servers-dir: ${MCP_SERVERS_DIR:tmp/mcp-servers}
+    allow-loopback: ${MCP_ALLOW_LOOPBACK:false}
+    external-timeout-ms: ${MCP_EXTERNAL_TIMEOUT_MS:10000}
+    max-response-bytes: ${MCP_MAX_RESPONSE_BYTES:1048576}
   router:
     enabled: ${ROUTER_ENABLED:false}
     shadow-only: ${ROUTER_SHADOW_ONLY:false}

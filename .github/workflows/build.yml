@@ -18,20 +18,39 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '22'
           cache: maven
       - uses: actions/setup-node@v4
         with:
           node-version: '24.19.0'
           cache: npm
           cache-dependency-path: coding-agent/package-lock.json
-      - name: Install and verify pi coding runtime without external models
-        run: npm ci --ignore-scripts && node --test --test-concurrency=2 test/*.test.mjs
+      - name: Install pi coding runtime without package lifecycle scripts
+        run: npm ci --ignore-scripts
         working-directory: coding-agent
       - run: mvn -B -ntp -f yangbin-image-search-mcp-server/pom.xml -DskipTests package
       - name: Install Chinese font for presentation export
         run: sudo apt-get update && sudo apt-get install -y fonts-noto-cjk
       - run: mvn -B -ntp "-Dtest.presentation.font=Noto Sans CJK SC" -Dtest=CodingFileRecoveryTest,CodingLocalFilesTest,CodingLocalFilesEndToEndTest,CodingTeamsHttpEndToEndTest,MemoryCandidatesM031Test,CodingTeamBoundaryTest,MemoryServiceM029Test,MemoryHttpEndToEndTest,MemoryProcessRecoveryTest,AssistantHttpEndToEndTest,AssistantWorkspaceTest,ManusDisconnectTest,NodeCodingRuntimeBoundaryTest,ChatModelGovernanceConfigTest,AiControllerLifecycleTest,ManusConversationsTest,ModelGovernanceTest,ContentFreeLoggingTest,DeploymentSmokeTest,EnabledFeaturesTest,TerminalOperationToolUnitTest,InternalApiTokenFilterUnitTest,WorkspaceValidationTest,KnowledgeDocumentsTest,TenantToolTest,PersistentMemoryTest,PlanningEvidenceTest,MultilingualPdfTest,TaskWorkflowTest,TaskWorkflowIntegrationTest,SkillServiceTest,TaskPlanningServiceTest,TaskConfirmationTest,PlanQualityServiceTest,PlanRepairServiceTest,ExecutionProvenanceTest,FrozenDatasetEvaluationTest,SourceClaimReviewTest,PlanRouteServiceTest,WorkServiceTest,WorkPresentationTest,PartnerChatServiceTest,PartnerWorkspaceTest,PartnerCapabilitiesTest,McpWorkbenchTest,CodingServiceTest,CodingAgentEndToEndTest,ModelProfileServiceTest,PrivateModelProtocolTest,CodingModelSelectionTest,ModelSettingsTest,ModelProfilesHttpEndToEndTest,KeylessStartupTest,MissingDashScopeKeyEnvironmentPostProcessorTest package
+      - name: Verify v0.5.0 through v1.0.0 core contracts without external services
+        # The Python sidecar corpus and real-router ingest integration live in
+        # the maintainer's experiment workspace; do not require them in public CI.
+        # All selected suites generate their own fixtures and use local stubs.
+        # Wave 8 also emits real Java CSV/JSON exports for browser interoperability.
+        # v1.0.0 adds Round 0 WAL/EventBus/Pipeline and Iter 01-13 Java contracts.
+        run: >-
+          mvn -B -ntp
+          '-Dphase1.receipt.dir=target/ci-v100-rag'
+          '-Dwave8.exportBrowserFixture=true'
+          '-Dtest=VisionMultimodalTest,VisionImageOrientationTest,PrivateChatMultimodalTest,MultimodalRagTest,MultimodalRetrievalTest,MultimodalAssetSecurityTest,MultimodalRouterTest,PartnerChatMultimodalRouterTest,HybridRetrievalEngineTest,HmmemLiteGraphTest,HmmemGraphSafetyTest,HmmemTwoHopAndConsolidationTest,HmmemAdaptiveAndConflictTest,MemoryConsolidationLifecycleTest,CitationVerifierTest,CitationTableTripleTest,EnterpriseDocumentIngestTest,ClaimGroundingVerifierTest,CodingVisualSelfHealTest,CodingVerifierAndRagToolTest,CodingBestOfKServiceTest,HunkDiffServiceTest,CodingCheckpointServiceTest,CodingHybridRagUpgradeTest,PiiOutboundAndUsdReservationTest,PromptInjectionGuardTest,FlywheelExportTest,!FlywheelExportTest#javaExportIsAcceptedByActualOfflinePythonIngestAndHashContract,StreamingSseAndCodingEventsTest,CodingStreamingEventsTest,ExternalMcpRegistryAndGovernanceTest,CodingExternalMcpBridgeTest,CodingSkillBridgeTest,SmartRouterServiceTest,SmartRouterEuCompatibilityTest,CanaryRouterTest,SpeculativeCascadeServiceTest,PromptPrefixAndSlaTest,RouterFeedbackAndGuardrailsTest,LatencyProfilerTest,TaskTraceStoreTest,WalSegmentedStoreTest,AgentExecutionPipelineAndBusTest,EvalStudioServiceTest,ChaosResilienceTest,WorkDag*Test,WorkDagOrchestratorTest,WorkDagStreamingAndExportTest,GovernanceAnalyticsAndQueryTest,RouterSimulatorTest,ArtifactCanvasServiceTest,VisualDagBundleTest,VoiceAndTimestampRagTest,BrowserActionAgentTest,DeepResearchEngineTest,AutonomousSchedulerTest,CodingPrReviewServiceTest,HmmemHierarchyAndVaultTest,ChannelBotGatewayTest,TeamSpaceRbacAndSnapshotTest'
+          test
+      - name: Preserve v0.8.0 core test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-v080-test-reports
+          path: target/surefire-reports/
+          if-no-files-found: warn
       - name: Preserve source-rule evaluation report
         if: always()
         uses: actions/upload-artifact@v4
@@ -90,6 +109,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Verify SHA-256 backup, restore rehearsal, doctor, v1.1.0 tools and source scan
+        run: |
+          python -m unittest -v tools/test_yangbin_backup.py tools/test_yangbin_doctor.py tools/test_benchmark_cascade_router.py tools/test_sidecar_launcher.py tools/test_chaos_bench.py
+          python tools/yangbin_doctor.py --json > target/ci-v110-doctor.json
+      - name: Preserve read-only doctor report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: doctor-v110-report
+          path: target/ci-v110-doctor.json
+          if-no-files-found: warn
       - run: python -m pip install -r deploy/turing/requirements.txt
       - run: python -m unittest discover -s deploy/turing -p "test_*.py"
       - name: Verify read-only evaluation record contract
@@ -104,6 +134,68 @@ jobs:
       - name: Install browser for model-profile UI contract tests
         run: npx playwright install --with-deps chromium
         working-directory: yangbin-ai-agent-frontend
+      - name: Select installed browser for portable v0.8.0 contracts
+        run: node --input-type=module -e 'import { chromium } from "playwright"; console.log("CHROME_EXECUTABLE_PATH=" + chromium.executablePath())' >> "$GITHUB_ENV"
+        working-directory: yangbin-ai-agent-frontend
+      - name: Verify all pi coding runtime contracts without external models
+        # Includes Wave 13 policy-engine, local-file, MCP and runtime safety contracts.
+        env:
+          NODE_PATH: ${{ github.workspace }}/yangbin-ai-agent-frontend/node_modules
+          CODING_VISUAL_TEST_OUTPUT: ${{ github.workspace }}/target/ci-v080-node-visual
+        run: node --test --test-concurrency=2 test/*.test.mjs tests/*.test.mjs
+        working-directory: coding-agent
+      - name: Verify v0.5.0 through v0.8.0 browser contracts offline
+        # API replies are local fixtures; these are UI/transport regressions,
+        # not model quality evaluations. FlywheelExportTest emits the public
+        # fixture without running the separate private Python-ingest integration.
+        # GovernanceAnalyticsAndQueryTest emits target/analytics-java-fixture.json
+        # and .csv above; Wave 8 verifies their browser download bytes/fingerprint.
+        run: |
+          set -euo pipefail
+          for suite in \
+            scripts/vision-multimodal.browser.mjs \
+            scripts/multimodal-rag.browser.mjs \
+            scripts/multimodal-router.browser.mjs \
+            scripts/coding-visual-selfheal.browser.mjs \
+            tests/coding-verifier-rag.browser.mjs \
+            tests/pii-guard-badge.browser.mjs \
+            tests/work-dag-orchestrator.browser.mjs \
+            tests/work-dag-realtime-export.browser.mjs \
+            tests/memory-graph-consolidate.browser.mjs \
+            tests/policy-and-simulator.browser.mjs \
+            tests/governance-analytics-query.browser.mjs \
+            tests/flywheel-governance.browser.mjs \
+            tests/streaming-sse-coding.browser.mjs \
+            tests/external-mcp-visual.browser.mjs \
+            tests/coding-external-mcp.browser.mjs \
+            tests/coding-skill-bridge.browser.mjs \
+            tests/router-feedback.browser.mjs \
+            tests/trace-waterfall.browser.mjs \
+            tests/latency-profiler.browser.mjs \
+            tests/coding-hunk-review.browser.mjs \
+            tests/memory-adaptive-conflict.browser.mjs \
+            tests/eval-studio.browser.mjs \
+            tests/work-dag-hitl.browser.mjs \
+            tests/ux-inspector-demo.browser.mjs \
+            tests/artifacts-canvas.browser.mjs \
+            tests/visual-dag-builder.browser.mjs \
+            tests/voice-av-rag.browser.mjs \
+            tests/browser-agent-panel.browser.mjs \
+            tests/deep-research.browser.mjs \
+            tests/autonomous-scheduler.browser.mjs \
+            tests/hmmem-graph-studio.browser.mjs \
+            tests/team-rbac-snapshot.browser.mjs \
+            tests/favicon.browser.mjs; do
+            EVIDENCE_DIR="$GITHUB_WORKSPACE/target/ci-v080-browser/$(basename "$suite" .browser.mjs)" node "$suite"
+          done
+        working-directory: yangbin-ai-agent-frontend
+      - name: Preserve v0.8.0 browser contract evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-v080-contracts
+          path: target/ci-v080-browser/
+          if-no-files-found: warn
       - name: Verify model settings and chat/work selection
         run: npm run test:models-ui
         working-directory: yangbin-ai-agent-frontend
@@ -189,6 +281,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Verify desktop candidate receipts without external models
+        # Includes Wave 13 policy-bridge and policy-runtime contracts.
         run: node --test desktop/tests/*.test.mjs
 
       - name: Verify Work evidence and authorized transfers
@@ -237,24 +330,3 @@ jobs:
           name: ios-test-results
           path: ${{ runner.temp }}/ios-tests.xcresult
           if-no-files-found: warn
-
-  historical:
-    name: Historical frozen snapshots (independent)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.19.0'
-      - name: Verify historical frozen contracts on their common baseline without models
-        shell: bash
-        run: |
-          historical="$RUNNER_TEMP/m031-historical-baseline"
-          # The source freeze records original Windows CRLF bytes. Restore the
-          # unchanged baseline using its original checkout mode; do not refreeze.
-          git -c core.autocrlf=true worktree add --detach "$historical" 2f7a8d306638face8970a97152c709ff5f0c7193
-          npm ci --ignore-scripts --prefix "$historical/coding-agent"
-          cd "$historical"
-          node --test evaluation/memory-m029/*.test.mjs evaluation/memory-m030/*.test.mjs evaluation/memory-m030-unrun/*.test.mjs

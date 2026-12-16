@@ -1,13 +1,15 @@
 # M017 多厂商模型接入与发布验收
 
+> 公开源码中的部署地址与账号已替换为示例占位；下列历史验收结论保留，不代表本轮部署或当前线上状态。
+
 > 后续 M028 已将配置入口移到总设置 `/settings`，支持服务连接、发现模型、多选和原生推理强度。下文是 M017 历史记录；当前用法见 [MODEL-SETTINGS.md](MODEL-SETTINGS.md)。
 日期：2026-10-18（Asia/Singapore）。本报告是维护者本地证据，不随公共源码发布。
 
 ## 当前结果
 
-M017（2026-10-18）已上线：http://172.16.185.103:18825/work，版本 `m017-fix-20261018-e05fc5717141`。账号私有BYOK支持Claude原生Messages与OpenAI/DeepSeek/Kimi/自定义兼容端点，对话和工作分别选模型；密钥AES-256-GCM加密、不回显，任务保存非密钥模型快照。公共源码已合并main `faf5934`，PR #1及预览版v0.2.0-preview.1已发布。最终Linux CI全部通过：198 Java、16 Node、29网关、86评测契约、28浏览器；Windows无全局密钥首次启动通过，线上UI25/25。修复后真实自选模型对话+审批建文件通过；首次真实空回答负例保留，合计2次对话提交和1轮Coding，供应商请求数/Token/费用未计量。48个升级前历史文件哈希及账号数量不变。
+M017（2026-10-18）已上线：http://deployment-host.invalid:18825/work，版本 `m017-fix-20261018-e05fc5717141`。账号私有BYOK支持Claude原生Messages与OpenAI/DeepSeek/Kimi/自定义兼容端点，对话和工作分别选模型；密钥AES-256-GCM加密、不回显，任务保存非密钥模型快照。公共源码已合并main `faf5934`，PR #1及预览版v0.2.0-preview.1已发布。最终Linux CI全部通过：198 Java、16 Node、29网关、86评测契约、28浏览器；Windows无全局密钥首次启动通过，线上UI25/25。修复后真实自选模型对话+审批建文件通过；首次真实空回答负例保留，合计2次对话提交和1轮Coding，供应商请求数/Token/费用未计量。48个升级前历史文件哈希及账号数量不变。
 
-- 入口：http://172.16.185.103:18825/work；输入栏模型菜单 → 模型设置 → 填厂商、Base URL、模型ID和API Key；对话/工作分别选择。
+- 入口：http://deployment-host.invalid:18825/work；输入栏模型菜单 → 模型设置 → 填厂商、Base URL、模型ID和API Key；对话/工作分别选择。
 - 最终部署 `m017-fix-20261018-e05fc5717141`，JAR SHA256 `a7b0052ad327bb60efb911c7251f89f0788e6c60c0c7aaf718e0e7a578aecb3a`。
 - 原始M017发布 `m017-20261018-d5c9fd374361`，最终Java修复复用其逐文件相同的pi运行时，不重复安装未变化依赖。
 - 首次升级备份 `releases/before-workspace-6bb62102`；最终修复备份 `releases/before-workspace-9c0623cf`。账号、tmp、knowledge均保留；模型主密钥和密文须共同备份。代码/配置可回滚，业务数据不会自动回退。

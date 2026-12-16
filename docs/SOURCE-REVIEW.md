@@ -39,7 +39,7 @@ source_review_report.py校验用户确认、运行输入、每条UTF-16跨度与
 
 本机继续使用独立Maven配置：
 
-    $env:JAVA_HOME='C:/Users/zybroot/.jdks/openjdk-22.0.1'
+    $env:JAVA_HOME='<本机 JDK 22 安装目录>'
     $env:PATH="$env:JAVA_HOME/bin;$env:PATH"
     python tools/evaluation/run_source_review.py --maven-settings ../../../tmp/yangbin-maven-settings.xml
 

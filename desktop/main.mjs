@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';
+import {OperationJournal} from './operation-journal.mjs';
 import {nativeDirectory} from './native-directory.mjs';
 import {CandidateWorkspace, parametersHash} from './candidate-workspace.mjs';
 import {LocalProcessManager} from '../coding-agent/src/local-runner.mjs';
@@ -16,6 +17,13 @@ if(!app.isPackaged && process.env.YANGBIN_DEV_ORIGIN){
 }
 if(!app.isPackaged && process.env.YANGBIN_DEV_DATA)app.setPath('userData',process.env.YANGBIN_DEV_DATA);
 const spaces=new Map(),bindings=new Map();let window,quitting=false;
+// Only allowlisted operation names and outcomes leave the IPC handler. Never log
+// arguments, account/project identifiers, paths, file contents or exception text.
+const journal=new OperationJournal(path.join(app.getPath('userData'),'operations.ndjson'));
+async function audit(operation,outcome){
+  try {await journal.append({at:new Date().toISOString(),operation,outcome});}
+  catch {console.warn('Desktop operation journal unavailable');}
+}
 const stateFile=()=>path.join(app.getPath('userData'),'project-directories.json');
 const key=(owner,project)=>JSON.stringify([origin,owner,project]);
 function validText(s){return typeof s==='string' && s.length>0 && s.length<=160 && !/[\x00-\x1f]/.test(s);}
@@ -60,11 +68,13 @@ handle('choose',async(_,account)=>{
 });
 handle('bind',async({owner:account,project,id},actual)=>{
   const space=spaces.get(id);if(account!==actual || !validText(project) || !space || space.owner!==actual)throw new Error('项目绑定无效');
-  bindings.set(key(actual,project),space.path);await persist();return true;
+  bindings.set(key(actual,project),space.path);await persist();await audit('workspace.bind','saved');return true;
 });
 handle('restore',async({owner:account,project},actual)=>{
   if(account!==actual || !validText(project))throw new Error('项目身份无效');
-  const directory=bindings.get(key(actual,project));return directory?openSpace(directory,actual):null;
+  const directory=bindings.get(key(actual,project));if(!directory)return null;
+  const restored=await openSpace(directory,actual);
+  await audit('workspace.restore','opened');return restored;
 });
 handle('editor',async({id},actual)=>{
   const space=spaces.get(id);if(!space || space.owner!==actual)throw new Error('请选择项目目录');
@@ -122,8 +132,13 @@ async function v1Operation(space,account,operation,args,requestId,context) {
         claim.expiresAt<=Date.now() || parametersHash(operation,claim.arguments)!==parametersHash(operation,args))throw new Error('本机动作与已领取指令不符');
   };
   await authorize();
+  if(operation==='policy_snapshot')return {output:await space.files.policySnapshot()};
+  if(operation==='policy_prepare')return {output:await candidates.policyPrepare(args)};
   if(operation==='write'||operation==='edit'){
-    const receipt=await candidates.propose(operation,args,requestId,authorize);
+    let receipt;
+    try {receipt=await candidates.propose(operation,args,requestId,authorize);}
+    catch(error){await audit(operation,'error');throw error;}
+    await audit(operation,receipt.phase==='CONFIRMED'?'candidate_saved':'pending_review');
     return {output:receipt.phase==='CONFIRMED'?'候选已保存，原文件未修改：'+args.path:'设备写入结果待核对，不能重放',receipt};
   }
   if(operation==='read')return {output:await candidates.read(args)};
@@ -137,7 +152,7 @@ async function v1Operation(space,account,operation,args,requestId,context) {
 }
 handle('execute',async({id,operation,args={},requestId,context},actual)=>{
   const space=spaces.get(id);if(!space || space.owner!==actual)throw new Error('项目目录未连接');
-  if(!['ping','begin_turn','files','list','search','read','write','edit','verify_tests','test_snapshot','start','preview','process_status','stop'].includes(operation))throw new Error('不支持的本机操作');
+  if(!['ping','policy_snapshot','policy_prepare','begin_turn','files','list','search','read','write','edit','verify_tests','test_snapshot','start','preview','process_status','stop'].includes(operation))throw new Error('不支持的本机操作');
   if(!args || typeof args!=='object' || JSON.stringify(args).length>160000 || !/^[a-f0-9-]{36}$/.test(requestId))throw new Error('无效本机请求');
   if(context?.protocol===1){
     const run=async()=>{

@@ -7,7 +7,7 @@ const out=path.resolve(process.env.YANGBIN_PACKAGE_DIR || path.join(root,'out',`
 try{await fs.access(out);throw new Error('Output already exists; preserve it and choose a new release directory');}catch(e){if(e.code!=='ENOENT')throw e;}
 await fs.cp(path.join(root,'node_modules/electron/dist'),out,{recursive:true});
 const target=path.join(out,'resources/app');await fs.mkdir(path.join(target,'desktop'),{recursive:true});
-for(const file of ['main.mjs','preload.cjs','native-directory.mjs','candidate-workspace.mjs'])await fs.copyFile(path.join(root,file),path.join(target,'desktop',file));
+for(const file of ['main.mjs','operation-journal.mjs','preload.cjs','native-directory.mjs','candidate-workspace.mjs'])await fs.copyFile(path.join(root,file),path.join(target,'desktop',file));
 await fs.mkdir(path.join(target,'coding-agent/src'),{recursive:true});
 const runnerFiles=JSON.parse(await fs.readFile(path.join(repo,'coding-agent/local-runner-files.json'),'utf8'));
 for(const file of runnerFiles)await fs.copyFile(path.join(repo,'coding-agent/src',file),path.join(target,'coding-agent/src',file));

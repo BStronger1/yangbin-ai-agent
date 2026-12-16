@@ -18,6 +18,36 @@ async function fileText(handle) {
   if (file.size > LIMIT) throw new Error('文件超过64KiB，请缩小文件');
   return textOnly(new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()));
 }
+export async function policyTextHash(text) {
+  if (text === null) return null;
+  const bytes = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+  return [...bytes].map(value => value.toString(16).padStart(2, '0')).join('');
+}
+// Pure preview: no handles, observations, files or candidate journals are changed.
+export function policyMutationText(operation, args, before, maxBytes = LIMIT) {
+  if (!['write', 'edit'].includes(operation)) throw new Error('策略预检只支持文件写入');
+  localPath(args.path);
+  let after = args.content;
+  if (operation === 'edit') {
+    const {oldText, newText} = args;
+    if (before === null || typeof oldText !== 'string' || !oldText || typeof newText !== 'string') throw new Error('编辑需要已有文件及替换内容');
+    let index = before.indexOf(oldText);
+    if (args.offset === undefined) {
+      if (index < 0 || before.indexOf(oldText, index + 1) >= 0) throw new Error('待替换内容必须恰好匹配一次');
+    } else {
+      const column = args.charOffset ?? 0;
+      if (!Number.isSafeInteger(args.offset) || args.offset < 0 || !Number.isSafeInteger(column) || column < 0) throw new Error('无效编辑位置');
+      index = 0;
+      for (let line = 0; line < args.offset; line++) { const end = before.indexOf('\n', index); if (end < 0) throw new Error('编辑超出文件'); index = end + 1; }
+      const eol = before.indexOf('\n', index);
+      if (column > (eol < 0 ? before.length : eol) - index || !before.startsWith(oldText, index + column)) throw new Error('指定位置内容已经变化');
+      index += column;
+    }
+    after = before.slice(0, index) + newText + before.slice(index + oldText.length);
+  }
+  if (typeof after !== 'string' || new TextEncoder().encode(after).length > maxBytes || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(after)) throw new Error('策略预检要求有界 UTF-8 文本');
+  return after;
+}
 // Each operation owns its receipt. Wrapping an error must never downgrade a
 // lower-level commit or turn an already uncertain write into a safe retry.
 export function mutationError(error, receipt) {
@@ -34,6 +64,24 @@ export class LocalDirectory {
   }
   disconnect() { this.enabled = false; this.observed.clear(); this.changes.clear(); }
   async beginTurn() { await this.ready(); this.observed.clear(); this.changes.clear(); }
+  async policySnapshot() {
+    await this.ready();
+    let handle;
+    try { handle = await this.handle.getFileHandle('.yangbin-policy.json'); }
+    catch (error) { if (error.name === 'NotFoundError') return JSON.stringify({version:1, missing:true}); throw error; }
+    const file = await handle.getFile();
+    if (file.size > 32768) throw new Error('项目安全策略超过 32 KiB，已拒绝写操作');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.length > 32768) throw new Error('项目安全策略超过 32 KiB，已拒绝写操作');
+    return JSON.stringify({version:1, contentBase64:btoa(String.fromCharCode(...bytes))});
+  }
+  async policyPrepare({operation, arguments:args}) {
+    await this.ready();
+    let before = null;
+    try { before = await this.read(args.path, {observe:false}); } catch (error) { if (error.name !== 'NotFoundError') throw error; }
+    const after = policyMutationText(operation, args, before);
+    return JSON.stringify({version:1, bytesWritten:new TextEncoder().encode(after).length, beforeHash:await policyTextHash(before)});
+  }
   async directory(parts, create = false) { let handle = this.handle; for (const part of parts) handle = await handle.getDirectoryHandle(part, { create }); return handle; }
   async read(name, { observe = true } = {}) {
     await this.ready(); const parts = localPath(name), parent = await this.directory(parts.slice(0, -1));
@@ -62,13 +110,14 @@ export class LocalDirectory {
     };
     await visit(this.handle, '', 0); return result.sort((a, b) => a.path.localeCompare(b.path));
   }
-  async write(name, content, { oldText, newText, edit = false } = {}, guard = () => true) {
+  async write(name, content, { oldText, newText, edit = false, policyBeforeHash } = {}, guard = () => true) {
     let receipt = {effect:'NO_EFFECT', phase:'VALIDATING'};
     try {
       await this.ready(); const parts = localPath(name);
       let parent, handle, before = null;
       try { parent = await this.directory(parts.slice(0, -1)); handle = await parent.getFileHandle(parts.at(-1)); before = await fileText(handle); }
       catch (e) { if (e.name !== 'NotFoundError') throw e; }
+      if (policyBeforeHash !== undefined && policyBeforeHash !== await policyTextHash(before)) throw new Error('策略预检后文件已变化，请重新读取');
       if (before !== null && (!this.observed.has(name) || this.observed.get(name) !== before)) throw new Error('文件尚未读取或已被外部修改，请重新读取并确认修改');
       if (before === null && this.observed.has(name)) throw new Error('文件已被外部删除，请重新确认');
       if (edit) {
@@ -109,9 +158,11 @@ export class LocalDirectory {
   }
   async execute(operation, args = {}, guard = () => true) {
     if (operation === 'ping') { await this.ready(); return 'Local directory connected'; }
+    if (operation === 'policy_snapshot') return this.policySnapshot();
+    if (operation === 'policy_prepare') return this.policyPrepare(args);
     if (operation === 'list') return this.list(args.path);
     if (operation === 'read') return this.read(args.path);
-    if (operation === 'write') return this.write(args.path, args.content, {}, guard);
+    if (operation === 'write') return this.write(args.path, args.content, args, guard);
     if (operation === 'edit') return this.write(args.path, null, { ...args, edit: true }, guard);
     throw new Error('本机目录不支持此工具');
   }

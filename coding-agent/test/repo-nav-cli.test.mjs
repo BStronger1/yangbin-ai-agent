@@ -101,6 +101,23 @@ test('gitInspect status/diff/log/blame and safe ref handling',async t=>{
 test('gitInspect returns informative non-repository errors',async t=>{
   const f=await fixture(t);await assert.rejects(gitInspect({...f,action:'status'}),/not a git repository/);
 });
+test('nested workspaces cannot discover parent history or inherit redirected Git state',async t=>{
+  const f=await repository(t),child=path.join(f.workspace,'child');await fs.mkdir(child);await fs.writeFile(path.join(child,'app.py'),'keep child\n');
+  const previous=new Map(['GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE'].map(name=>[name,process.env[name]]));
+  try{
+    process.env.GIT_DIR=path.join(f.workspace,'.git');process.env.GIT_WORK_TREE=f.workspace;process.env.GIT_INDEX_FILE=path.join(f.workspace,'.git','index');
+    for(const action of ['status','diff','log','blame'])await assert.rejects(gitInspect({workspace:child,action,...(action==='blame'?{path:'app.py'}:{})}),/not a git repository/);
+    await assert.rejects(gitRollbackFile({workspace:child,path:'app.py'}),/not a git repository/);
+    assert.equal(await fs.readFile(path.join(child,'app.py'),'utf8'),'keep child\n');
+  }finally{for(const [name,value]of previous)if(value===undefined)delete process.env[name];else process.env[name]=value;}
+});
+test('repository configuration cannot point Git worktree outside the assigned workspace',async t=>{
+  const f=await repository(t),outside=await fixture(t,{'app.py':'outside remains\n'});
+  await git(f.workspace,['config','core.worktree',outside.workspace]);
+  await assert.rejects(gitInspect({...f,action:'status'}),/outside the assigned workspace/);
+  await assert.rejects(gitRollbackFile({...f,path:'app.py'}),/outside the assigned workspace/);
+  assert.equal(await fs.readFile(path.join(outside.workspace,'app.py'),'utf8'),'outside remains\n');
+});
 test('directory and default diffs exclude protected children and tracked hardlinks',async t=>{
   const f=await repository(t);
   await fs.mkdir(path.join(f.workspace,'src'));

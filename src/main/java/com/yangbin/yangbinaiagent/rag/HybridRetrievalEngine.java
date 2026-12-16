@@ -104,7 +104,7 @@ public class HybridRetrievalEngine implements Reranker {
             if(text.substring(start,end).isBlank()&&end<hard){
                 Integer later=headings.higherKey(end);end=later!=null&&later<hard?later:hard;
             }
-            if(text.substring(end).isBlank()&&text.length()-start<=600)end=text.length();
+            if(text.length()-start<=600&&text.substring(end).isBlank())end=text.length();
             // Avoid splitting surrogate pairs at a hard boundary.
             if(end<text.length()&&end>start&&Character.isHighSurrogate(text.charAt(end-1)))end--;
             if(end<=start)end=Math.min(text.length(),start+600);
@@ -140,6 +140,12 @@ public class HybridRetrievalEngine implements Reranker {
                 metadata.put("modality",modality);metadata.put("pageNo",block.pageNo());metadata.put("blockId",block.blockId()==null?"":block.blockId());
                 metadata.put("previewAssetId",block.previewAssetId()==null?"":block.previewAssetId());metadata.put("caption",caption);
                 metadata.put("sectionHeading",block.sectionHeading()==null?"":block.sectionHeading());
+                if(!block.sheetName().isEmpty()) {
+                    metadata.put("sheetName", block.sheetName());
+                    metadata.put("rowStart", block.rowStart());
+                    metadata.put("rowEnd", block.rowEnd());
+                    metadata.put("truncated", block.truncated());
+                }
                 metadata.put("offset",documentOffset+numberMetadata(part,"offset"));metadata.put("chunkIndex",result.size());
                 result.add(new Document(part.getId(),part.getText(),metadata));
             }
@@ -155,7 +161,7 @@ public class HybridRetrievalEngine implements Reranker {
     private static String stringMetadata(Document document,String key){Object value=document.getMetadata().get(key);return value==null?"":String.valueOf(value);}
     private static int numberMetadata(Document document,String key){Object value=document.getMetadata().get(key);return value instanceof Number n?n.intValue():0;}
     private static String documentModality(Document document){String value=stringMetadata(document,"modality");return value.isBlank()?"text":value;}
-    private static boolean matchesModality(Document document,String filter){return "all".equals(filter)||filter.equals(documentModality(document));}
+    static boolean matchesModality(Document document,String filter){return "all".equals(filter)||filter.equals(documentModality(document));}
     private static Document snapshot(Document d){
         var builder=Document.builder().id(d.getId()).text(d.getText()).metadata(new HashMap<>(d.getMetadata()));
         if(d.getScore()!=null)builder.score(d.getScore());return builder.build();

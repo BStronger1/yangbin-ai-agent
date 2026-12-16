@@ -5,14 +5,18 @@ import {useRoute,useRouter} from 'vue-router'
 import {api,errorMessage} from '../workspace-api'
 import {auth} from '../auth'
 import PartnerIdentity from './PartnerIdentity.vue'
-import ReplyMarkdown from './ReplyMarkdown.vue'
+import StreamingReply from './StreamingReply.vue'
+import { useTurnStream } from '../composables/useTurnStream'
+import { mergeWorkspaceTurns } from '../workspace-projection'
 import StudioIcon from './StudioIcon.vue'
 import PartnerModelPicker from './PartnerModelPicker.vue'
 import VisionSummaryBadge from './VisionSummaryBadge.vue'
+import PiiGuardBadge from './PiiGuardBadge.vue'
 import VisionAttachmentHint from './VisionAttachmentHint.vue'
 import { supportsVision, clipboardImages } from '../vision'
 import SkillBrief from './SkillBrief.vue'
 const reasoningEffort = ref('')
+const turnStream = useTurnStream()
 const props=defineProps({partner:Object,partners:Array,skills:Array,enabled:Boolean,projects:Array})
 const route=useRoute(),router=useRouter(),selected=ref(''),conversation=ref(null),sessions=ref([]),resources=ref([]),draft=ref(''),pending=ref(null),attachments=ref([]),skill=ref('auto'),tab=ref('tasks'),search=ref(''),menu=ref(''),error=ref(''),busy=ref(false),loading=ref(false),uploading=ref(false),older=ref(false),nextBefore=ref(null),scroll=ref(null),fileInput=ref(null),bottom=ref(true),resourcePanel=ref(false),preview=ref(null),now=ref(Date.now())
 const modelProfileId=ref(''),modelReady=ref(false),brief=ref(false),modelCatalog=ref(null)
@@ -24,17 +28,37 @@ function presetSkill(){if(active.value)return;const id=route.query.skill;if(!id)
 function presetResource(){const id=route.query.resource;if(typeof id!=='string')return;const r=reusableResources.value.find(r=>r.id===id);if(r){attachResource(r);if(!draft.value.trim())draft.value='请基于附件中的 MCP 工具结果完成任务，区分工具数据和分析建议。'}else error.value='指定资源不存在或不属于当前任务。'}
 function attachResource(r){if(uploading.value||busy.value||running.value||pending.value)return;if(attachments.value.length>=3){error.value='每条消息最多3个附件';return}attachments.value.push(r);menu.value=''}
 async function removeTask(){if(busy.value||!conversation.value||running.value||pending.value||!window.confirm('删除此任务及其上传材料和生成文件？此操作无法撤销。'))return;const t=epoch;busy.value=true;error.value='';try{await api.delete(base.value+'/conversations/'+selected.value,{params:{revision:conversation.value.revision},signal:controller.signal});if(t===epoch)await open()}catch(e){if(t===epoch&&e.code!=='ERR_CANCELED')error.value=errorMessage(e)}finally{if(t===epoch)busy.value=false}}
-let epoch=0,controller,refreshing=false
+let epoch=0,controller,refreshing=false,source=null,streamRetryAt=0
+function detachStream(){source?.close();source=null}
+function subscribe(){
+ const mode=conversation.value?.mode
+ if(source||!running.value||!selected.value||!['chat','work'].includes(mode)||Date.now()<streamRetryAt||typeof EventSource!=='function')return
+ const ticket=epoch, stream=new EventSource('/api/ai/assistant/partners/'+encodeURIComponent(props.partner.id)+'/conversations/'+encodeURIComponent(selected.value)+'/events?mode='+mode)
+ source=stream
+ stream.addEventListener('delta',event=>{if(ticket!==epoch||source!==stream)return;try{const result=turnStream.append(conversation.value,JSON.parse(event.data));if(result==='gap')refresh();else if(result&&bottom.value)latest()}catch{}})
+ stream.addEventListener('state',event=>{if(ticket!==epoch||source!==stream)return;try{accept(JSON.parse(event.data));if(!running.value){detachStream();lists(ticket).catch(()=>{})}}catch{streamRetryAt=Date.now()+2500;detachStream();refresh()}})
+ stream.addEventListener('done',()=>{if(source===stream){detachStream();refresh()}})
+ stream.onerror=()=>{if(source===stream){streamRetryAt=Date.now()+2500;detachStream();refresh()}}
+}
 const base=computed(()=>'/ai/work/partners/'+props.partner.id),active=computed(()=>!!selected.value),running=computed(()=>conversation.value?.turns.at(-1)?.status==='RUNNING'),shownSessions=computed(()=>sessions.value.filter(x=>(x.title||'').toLocaleLowerCase().includes(search.value.toLocaleLowerCase()))),shownResources=computed(()=>resources.value.filter(x=>(x.name||'').toLocaleLowerCase().includes(search.value.toLocaleLowerCase()))),taskResources=computed(()=>resources.value.filter(x=>x.conversationId===selected.value)),currentSkill=computed(()=>props.skills.find(s=>s.id===skill.value)),textSkills=computed(()=>props.skills.filter(s=>s.kind==='TEXT')),storageKey=id=>'partner-chat:'+auth.user?.id+':'+props.partner.id+':'+id
 function uuid(){const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;return [...b].map((v,i)=>([4,6,8,10].includes(i)?'-':'')+v.toString(16).padStart(2,'0')).join('')}
 function contentUrl(r,inline=false){return '/api'+base.value+'/resources/'+r.id+'/content'+(inline?'?preview=true':'')}
 function date(value){return new Date(value).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})}
 function elapsed(turn){return Math.max(0,Math.floor((now.value-new Date(turn.createdAt).getTime())/1000))+'秒'}
 async function latest(){await nextTick();if(scroll.value){scroll.value.scrollTop=scroll.value.scrollHeight;bottom.value=true}}
-function accept(data,replace=false){const follow=bottom.value;if(replace||!conversation.value){conversation.value=data;nextBefore.value=data.nextBefore??null}else{const turns=new Map(conversation.value.turns.map(t=>[t.id,t]));for(const t of data.turns)turns.set(t.id,t);conversation.value={...data,turns:[...turns.values()]}}if(pending.value&&data.turns.some(t=>t.id===pending.value.requestId)){sessionStorage.removeItem(storageKey(data.id));pending.value=null}if(follow)latest()}
+function accept(data,replace=false){
+ if(data.id!==selected.value||data.partnerId!==props.partner.id||data.revision<(conversation.value?.revision||0))return
+ const follow=bottom.value, previous=conversation.value
+ if(replace||!previous){conversation.value=data;nextBefore.value=data.nextBefore??null}
+ else conversation.value={...data,turns:mergeWorkspaceTurns(previous.turns,data.turns)}
+ turnStream.align(conversation.value)
+ if(pending.value&&data.turns.some(t=>t.id===pending.value.requestId)){sessionStorage.removeItem(storageKey(data.id));pending.value=null}
+ if(running.value)subscribe();else detachStream()
+ if(follow)latest()
+}
 async function lists(t){const [a,b]=await Promise.all([api.get(base.value+'/conversations',{signal:controller.signal}),api.get(base.value+'/resources',{signal:controller.signal})]);if(t===epoch){sessions.value=a.data;resources.value=b.data}}
 async function refresh(){if(refreshing||loading.value)return;refreshing=true;const t=epoch;try{if(selected.value){const r=await api.get(base.value+'/conversations/'+selected.value+'/page',{signal:controller.signal});if(t===epoch){const wasRunning=running.value;accept(r.data);if(wasRunning&&!running.value)await lists(t)}}else await lists(t)}catch(e){if(t===epoch&&e.code!=='ERR_CANCELED'&&!(pending.value&&e.response?.status===400))error.value=errorMessage(e)}finally{refreshing=false}}
-async function open(id='',syncUrl=true){const t=++epoch;controller?.abort();controller=new AbortController();selected.value=id;conversation.value=null;pending.value=null;draft.value='';skill.value='auto';brief.value=false;attachments.value=[];error.value='';menu.value='';resourcePanel.value=false;busy.value=false;uploading.value=false;loading.value=true;nextBefore.value=null;bottom.value=true
+async function open(id='',syncUrl=true){const t=++epoch;detachStream();turnStream.clear();controller?.abort();controller=new AbortController();selected.value=id;conversation.value=null;pending.value=null;draft.value='';skill.value='auto';brief.value=false;attachments.value=[];error.value='';menu.value='';resourcePanel.value=false;busy.value=false;uploading.value=false;loading.value=true;nextBefore.value=null;bottom.value=true
  try{if(id){const saved=sessionStorage.getItem(storageKey(id));if(saved){try{const parsed=JSON.parse(saved);if(parsed&&parsed.conversationId===id&&typeof parsed.requestId==='string')pending.value=parsed;else sessionStorage.removeItem(storageKey(id))}catch{sessionStorage.removeItem(storageKey(id))}}}if(syncUrl)await router.push({query:{conversation:id||undefined}});await lists(t);if(id){const r=await api.get(base.value+'/conversations/'+id+'/page',{signal:controller.signal});if(t===epoch)accept(r.data,true)}}catch(e){if(t===epoch&&e.code!=='ERR_CANCELED')error.value=pending.value?'上一条消息状态待确认，请刷新记录或重试同一条消息。':errorMessage(e)}finally{if(t===epoch){loading.value=false;if(!id)presetSkill();presetResource();await latest()}}}
 async function loadOlder(){if(older.value||nextBefore.value===null||loading.value)return;older.value=true;const t=epoch,el=scroll.value,h=el.scrollHeight,top=el.scrollTop;try{const r=await api.get(base.value+'/conversations/'+selected.value+'/page',{params:{before:nextBefore.value},signal:controller.signal});if(t!==epoch)return;conversation.value.turns=[...r.data.turns,...conversation.value.turns];nextBefore.value=r.data.nextBefore;await nextTick();el.scrollTop=top+el.scrollHeight-h}catch(e){if(t===epoch&&e.code!=='ERR_CANCELED')error.value=errorMessage(e)}finally{older.value=false}}
 function onScroll(){const el=scroll.value;if(!el)return;bottom.value=el.scrollHeight-el.scrollTop-el.clientHeight<100;if(el.scrollTop<70)loadOlder()}
@@ -55,7 +79,7 @@ watch(()=>route.query.skill,()=>{if(!busy.value&&!pending.value)presetSkill()})
 watch(()=>route.query.conversation,id=>{if((id||'')!==selected.value)open(typeof id==='string'?id:'',false)})
 watch([()=>props.partner.id,()=>auth.user?.id],()=>open(typeof route.query.conversation==='string'?route.query.conversation:'',false),{immediate:true})
 const timer=setInterval(()=>{now.value=Date.now();if(running.value||pending.value)refresh()},1500)
-onBeforeUnmount(()=>{epoch++;controller?.abort();clearInterval(timer)})
+onBeforeUnmount(()=>{epoch++;detachStream();controller?.abort();clearInterval(timer)})
 </script>
 <template>
 <section class="partner-surface" :class="{'in-task':active}">
@@ -75,7 +99,7 @@ onBeforeUnmount(()=>{epoch++;controller?.abort();clearInterval(timer)})
   <aside v-if="resourcePanel" class="task-resource-panel"><div><h2>本任务资源</h2><button @click="resourcePanel=false" aria-label="关闭资源"><StudioIcon name="close"/></button></div><a v-for="r in taskResources" :key="r.id" :href="contentUrl(r)" :download="r.name"><StudioIcon name="document" :size="20"/><span>{{r.name}}<small>{{r.kind==='upload'?'上传材料':'生成文件'}}</small></span><StudioIcon name="download" :size="16"/></a><p v-if="!taskResources.length">此任务暂时没有文件资源</p></aside>
   <div ref="scroll" class="task-message-scroll" @scroll.passive="onScroll"><div class="task-message-width">
    <button v-if="nextBefore!==null" class="load-older" @click="loadOlder" :disabled="older">{{older?'正在加载…':'加载更早的对话'}}</button><p v-if="loading" class="loading-state">正在读取任务…</p>
-   <article v-for="turn in conversation?.turns||[]" :key="turn.id" class="task-turn" :data-turn="turn.id"><div class="user-message"><p>{{turn.text}}</p><div class="message-files"><a v-for="r in turn.attachments||[]" :key="r.id" :href="contentUrl(r)"><StudioIcon name="document" :size="16"/>{{r.name}}</a></div></div><div class="assistant-message"><span class="reply-avatar" :class="partner.color">{{partner.initial}}</span><div class="assistant-content"><details v-if="turn.events?.length" class="execution-trace" :open="turn.status==='RUNNING'"><summary>{{turn.status==='RUNNING'?'正在执行 '+elapsed(turn):turn.status==='SUCCEEDED'?'执行完成':turn.status==='CANCELLED'?'已停止':'执行未完成'}} <span>⌄</span></summary><ol><li v-for="(e,i) in turn.events" :key="i"><StudioIcon name="check" :size="15"/><span>{{e.label}}</span></li></ol></details><strong v-else class="reply-name">{{partner.name}}</strong><p v-if="turn.modelSnapshot" class="partner-turn-model">{{turn.modelSnapshot.name}} · {{turn.modelSnapshot.model}}</p><VisionSummaryBadge v-if="turn.status==='SUCCEEDED'" :summary="turn.visionSummary"/><ReplyMarkdown v-if="turn.answer" :text="turn.answer"/><p v-else class="turn-status">{{turn.status==='RUNNING'?'正在处理，请稍候…':turn.error}}</p><div class="artifact-cards"><div v-for="r in turn.artifacts||[]" :key="r.id"><button v-if="r.mime?.startsWith('image/')" class="artifact-image" @click="preview=r"><img :src="contentUrl(r,true)" :alt="r.name" @load="bottom&&latest()"></button><a class="artifact-file" :href="contentUrl(r)" :download="r.name"><StudioIcon name="document" :size="24"/><strong>{{r.name}}</strong><StudioIcon name="download" :size="18"/></a></div></div><button v-if="turn.answer&&!turn.artifacts?.length" class="text-action" @click="exportLegacy(turn)">下载文稿</button></div></div></article>
+   <article v-for="turn in conversation?.turns||[]" :key="turn.id" class="task-turn" :data-turn="turn.id"><div class="user-message"><p>{{turn.text}}</p><div class="message-files"><a v-for="r in turn.attachments||[]" :key="r.id" :href="contentUrl(r)"><StudioIcon name="document" :size="16"/>{{r.name}}</a></div></div><div class="assistant-message"><span class="reply-avatar" :class="partner.color">{{partner.initial}}</span><div class="assistant-content"><details v-if="turn.events?.length" class="execution-trace" :open="turn.status==='RUNNING'"><summary>{{turn.status==='RUNNING'?'正在执行 '+elapsed(turn):turn.status==='SUCCEEDED'?'执行完成':turn.status==='CANCELLED'?'已停止':'执行未完成'}} <span>⌄</span></summary><ol><li v-for="(e,i) in turn.events" :key="i"><StudioIcon name="check" :size="15"/><span>{{e.label}}</span></li></ol></details><strong v-else class="reply-name">{{partner.name}}</strong><p v-if="turn.modelSnapshot" class="partner-turn-model">{{turn.modelSnapshot.name}} · {{turn.modelSnapshot.model}}</p><PiiGuardBadge :summary="turn.piiGuardSummary"/><VisionSummaryBadge v-if="turn.status==='SUCCEEDED'" :summary="turn.visionSummary"/><StreamingReply :text="turnStream.text(turn)" :running="turn.status==='RUNNING'" :ttft-ms="turnStream.ttft(turn)"/><p v-if="turn.error" class="turn-status">{{turn.error}}</p><div class="artifact-cards"><div v-for="r in turn.artifacts||[]" :key="r.id"><button v-if="r.mime?.startsWith('image/')" class="artifact-image" @click="preview=r"><img :src="contentUrl(r,true)" :alt="r.name" @load="bottom&&latest()"></button><a class="artifact-file" :href="contentUrl(r)" :download="r.name"><StudioIcon name="document" :size="24"/><strong>{{r.name}}</strong><StudioIcon name="download" :size="18"/></a></div></div><button v-if="turn.answer&&!turn.artifacts?.length" class="text-action" @click="exportLegacy(turn)">下载文稿</button></div></div></article>
    <div v-if="pending" class="pending-message"><p>{{pending.text}}</p><small>正在确认消息状态</small><button v-if="!busy" @click="send(true)">重试同一条消息</button></div>
   </div></div>
   <button v-if="!bottom" class="jump-latest" @click="latest" aria-label="回到最新消息">↓</button>

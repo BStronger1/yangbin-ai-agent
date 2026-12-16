@@ -3,17 +3,18 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
+import { atomicReplace, fileHash } from './file-operations.mjs';
 
 const protectedPart = part => /^\.coding-write-/i.test(part) || /^(\.git|\.ssh|\.aws|\.codex|\.pi|node_modules)$/i.test(part) || /^\.env(?:\.|$)/i.test(part) || /^(credentials|auth|secrets)(?:\.|$)/i.test(part) || /\.(pem|key|p12|pfx)$/i.test(part);
 const ignored = new Set(['.git', 'node_modules', 'dist', 'target', '__pycache__']);
 const bounded = (value, fallback, min, max) => Number.isFinite(Number(value)) ? Math.max(min, Math.min(max, Math.trunc(Number(value)))) : fallback;
-function validatePath(value, root = true) {
+export function validatePath(value, root = true) {
   if (typeof value !== 'string' || !value || value.startsWith('-') || value.includes('..') || value.includes('\0') || value.includes('\\') || value.includes(':') || path.isAbsolute(value)) throw new Error('Invalid relative workspace path');
   if (value.split('/').some(part => part.startsWith('-') || protectedPart(part) || /[. ]$/.test(part) && part !== '.' || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(part))) throw new Error('Protected path rejected');
   if (!root && value.split('/').every(part => !part || part === '.')) throw new Error('A workspace file path is required');
   return value;
 }
-async function confined(workspace, relPath, resolve, allowMissing = false) {
+export async function confined(workspace, relPath, resolve, allowMissing = false) {
   validatePath(relPath);
   const root = await fs.realpath(workspace);
   const location = path.resolve(root, relPath);
@@ -30,7 +31,7 @@ async function confined(workspace, relPath, resolve, allowMissing = false) {
   if (resolve && path.resolve(await resolve(relPath)) !== location) throw new Error('Workspace resolver mismatch');
   return location;
 }
-async function* walk({workspace, resolve, path: relPath = '.', signal}) {
+export async function* walk({workspace, resolve, path: relPath = '.', signal, acceptFile}) {
   const root = await fs.realpath(workspace);
   const first = await confined(root, relPath, resolve);
   async function* visit(location) {
@@ -47,6 +48,7 @@ async function* walk({workspace, resolve, path: relPath = '.', signal}) {
       }
     } else if (stat.isFile() && stat.size <= 1024 * 1024) {
       const relative = path.relative(root, location).split(path.sep).join('/');
+      if (acceptFile && !acceptFile(relative)) return;
       await confined(root, relative, resolve);
       const data = await fs.readFile(location);
       if (data.length <= 1024 * 1024 && !data.includes(0)) yield {path:relative, text:data.toString('utf8')};
@@ -135,18 +137,26 @@ function validateRef(ref) {
   if (ref == null) return;
   if (typeof ref!=='string' || !/^[A-Za-z0-9._/~^@-]{1,80}$/.test(ref) || ref.startsWith('-') || ref.includes('..') || ref.split('/').some(protectedPart)) throw new Error('Invalid or protected git ref');
 }
-function git(workspace,args,signal) {
+async function git(workspace,args,signal,binary=false) {
   signal?.throwIfAborted();
+  const root=await fs.realpath(workspace);
   const configCount=Number.parseInt(process.env.GIT_CONFIG_COUNT || '0',10);
-  const env={...process.env,GIT_TERMINAL_PROMPT:'0',GIT_OPTIONAL_LOCKS:'0',GIT_LITERAL_PATHSPECS:'1',GIT_CONFIG_COUNT:String(configCount+1),[`GIT_CONFIG_KEY_${configCount}`]:'core.hooksPath',[`GIT_CONFIG_VALUE_${configCount}`]:process.platform==='win32'?'NUL':'/dev/null'};
-  return new Promise((resolve,reject) => execFile('git',args,{cwd:workspace,shell:false,timeout:10000,maxBuffer:1024*1024,signal,env},(error,stdout,stderr)=>{
+  const env={...process.env,GIT_CEILING_DIRECTORIES:path.dirname(root),GIT_DISCOVERY_ACROSS_FILESYSTEM:'0',GIT_TERMINAL_PROMPT:'0',GIT_OPTIONAL_LOCKS:'0',GIT_LITERAL_PATHSPECS:'1',GIT_CONFIG_COUNT:String(configCount+1),[`GIT_CONFIG_KEY_${configCount}`]:'core.hooksPath',[`GIT_CONFIG_VALUE_${configCount}`]:process.platform==='win32'?'NUL':'/dev/null'};
+  // Neither ancestor discovery nor inherited git plumbing may redirect a workspace operation.
+  for(const name of ['GIT_DIR','GIT_WORK_TREE','GIT_COMMON_DIR','GIT_INDEX_FILE','GIT_OBJECT_DIRECTORY','GIT_ALTERNATE_OBJECT_DIRECTORIES','GIT_NAMESPACE'])delete env[name];
+  return new Promise((resolve,reject) => execFile('git',args,{cwd:workspace,shell:false,timeout:10000,maxBuffer:1024*1024,signal,env,...(binary?{encoding:'buffer'}:{})},(error,stdout,stderr)=>{
     if(error){const failure=new Error(/not a git repository/i.test(stderr) ? 'Directory is not a git repository' : `Git operation failed: ${String(stderr || error.message).slice(0,500)}`);failure.cause=error;reject(failure);}else resolve(stdout);
   }));
+}
+async function assertRepositoryRoot(workspace,signal){
+  const root=await fs.realpath(workspace),top=await fs.realpath((await git(root,['rev-parse','--show-toplevel'],signal)).trim());
+  if(path.relative(root,top)!=='')throw new Error('Git repository root is outside the assigned workspace');
 }
 function cap(text,bytes=16*1024){const data=Buffer.from(text);return data.length<=bytes?text:data.subarray(0,bytes-30).toString('utf8')+'\n[Git output truncated]';}
 export async function gitInspect({workspace,action,path:relPath=null,ref=null,limit=15,startLine=1,endLine=80,signal}) {
   if(!['status','diff','log','blame'].includes(action))throw new Error('Invalid git action');
   if(relPath!=null)validatePath(relPath,false);validateRef(ref);
+  await assertRepositoryRoot(workspace,signal);
   if(relPath!=null)await confined(workspace,relPath,null,action==='diff' || action==='log');
   const refs=ref?[ref]:[], paths=relPath?['--',relPath]:[];
   if(action==='status')return cap(await git(workspace,['status','--short','--branch'],signal));
@@ -172,8 +182,9 @@ export async function gitInspect({workspace,action,path:relPath=null,ref=null,li
   const stat=await git(workspace,['diff','--no-ext-diff','--no-textconv','--stat',...refs,...selected],signal);
   return cap(stat+'\n'+await git(workspace,['diff','--no-ext-diff','--no-textconv',...refs,...selected],signal));
 }
-export async function gitRollbackFile({workspace,resolve,path:relPath,signal,onDispatch}) {
+export async function gitRollbackFile({workspace,resolve,path:relPath,signal,onDispatch,beforeWrite}) {
   validatePath(relPath,false);
+  await assertRepositoryRoot(workspace,signal);
   const location=await confined(workspace,relPath,resolve),stat=await fs.stat(location);
   if(!stat.isFile())throw new Error('Rollback requires a tracked workspace file');
   await git(workspace,['ls-files','--error-unmatch','--',relPath],signal);
@@ -181,8 +192,12 @@ export async function gitRollbackFile({workspace,resolve,path:relPath,signal,onD
   if(!/^100(?:644|755) [a-f0-9]+ 0\t[^\n]+\n?$/.test(index))throw new Error('Rollback requires a regular, unconflicted tracked file');
   const attributes=await git(workspace,['check-attr','-z','filter','--',relPath],signal);
   if(!['unspecified','unset'].includes(attributes.split('\0')[2]))throw new Error('Rollback refuses files with checkout filters');
-  const hash=async()=>createHash('sha256').update(await fs.readFile(await confined(workspace,relPath,resolve))).digest('hex');
-  const beforeHash=await hash();signal?.throwIfAborted();onDispatch?.();
-  await git(workspace,['checkout','--',relPath],signal);
-  return {path:relPath,beforeHash,afterHash:await hash(),algorithm:'sha256'};
+  // Freeze the exact index blob before budgeting. A later index change cannot
+  // enlarge the actual write, and no checkout filter or hook can mutate a peer.
+  const objectId=index.split(' ')[1];
+  const content=await git(workspace,['cat-file','blob',objectId],signal,true);
+  const beforeHash=await fileHash(location);
+  await beforeWrite?.(content);
+  await atomicReplace({location,content,beforeHash,signal,onDispatch,resolve:()=>confined(workspace,relPath,resolve)});
+  return {path:relPath,beforeHash,afterHash:createHash('sha256').update(content).digest('hex'),algorithm:'sha256'};
 }

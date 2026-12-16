@@ -8,7 +8,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist
 const out = path.resolve(process.env.EVIDENCE_DIR || 'tmp/latency-profiler-ui');
 await fs.mkdir(out, { recursive: true });
 
-const errors = [];
+const errors = [], consoleErrors = [];
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.CHROME_EXECUTABLE_PATH ? { executablePath: process.env.CHROME_EXECUTABLE_PATH } : {}),
@@ -17,6 +17,9 @@ const browser = await chromium.launch({
 let populated = true;
 const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
 page.on('pageerror', e => errors.push(String(e)));
+page.on('console', message => {
+  if (message.type() === 'error') consoleErrors.push({ text: message.text(), url: message.location().url });
+});
 
 await page.route('**/*', async route => {
   const url = new URL(route.request().url());
@@ -136,9 +139,11 @@ try {
 
   assert.deepEqual(errors, []);
   checks.noPageErrors = true;
+  assert.deepEqual(consoleErrors, []);
+  checks.noConsoleErrors = true;
 } finally {
   await browser.close();
 }
 
 assert.ok(Object.values(checks).every(Boolean));
-console.log(JSON.stringify({ passed: Object.keys(checks).length, checks }));
+console.log(JSON.stringify({ passed: Object.keys(checks).length, checks, pageErrors: errors, consoleErrors }));

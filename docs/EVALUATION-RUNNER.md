@@ -10,7 +10,7 @@
 
 本机Maven全局配置损坏，继续使用已存在的独立配置：
 
-    $env:JAVA_HOME='C:/Users/zybroot/.jdks/openjdk-22.0.1'
+    $env:JAVA_HOME='<本机 JDK 22 安装目录>'
     $env:PATH="$env:JAVA_HOME/bin;$env:PATH"
     python tools/evaluation/run_offline.py --maven-settings ../../../tmp/yangbin-maven-settings.xml
 

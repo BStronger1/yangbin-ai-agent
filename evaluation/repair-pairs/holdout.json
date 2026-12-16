@@ -1,0 +1,316 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "cursor-page",
+      "issue": "事件已按 (时间, ID) 升序排列。返回严格在游标 [时间, ID] 之后的前 limit 个事件。相同时间按 ID 续页。limit 为零时返回空列表。",
+      "baseline": "def solve(events, cursor, limit):\n    return [e for e in events if e[0] > cursor[0]][:limit]\n",
+      "publicTest": "from subject import solve\n\n\ndef test_public():\n    assert solve([[5, 'a'], [5, 'b'], [6, 'a']], [5, 'a'], 1) == [[5, 'b']]\n",
+      "reference": "def solve(events, cursor, limit):\n    return [e for e in events if tuple(e) > tuple(cursor)][:limit]\n",
+      "hidden": [
+        {
+          "args": [
+            [
+              [
+                1,
+                "a"
+              ],
+              [
+                1,
+                "c"
+              ],
+              [
+                3,
+                "a"
+              ]
+            ],
+            [
+              1,
+              "b"
+            ],
+            2
+          ],
+          "expected": [
+            [
+              1,
+              "c"
+            ],
+            [
+              3,
+              "a"
+            ]
+          ]
+        },
+        {
+          "args": [
+            [
+              [
+                1,
+                "a"
+              ]
+            ],
+            [
+              0,
+              "z"
+            ],
+            0
+          ],
+          "expected": []
+        },
+        {
+          "args": [
+            [],
+            [
+              1,
+              "a"
+            ],
+            2
+          ],
+          "expected": []
+        },
+        {
+          "args": [
+            [
+              [
+                2,
+                "a"
+              ]
+            ],
+            [
+              2,
+              "a"
+            ],
+            5
+          ],
+          "expected": []
+        }
+      ]
+    },
+    {
+      "id": "overlap-chunks",
+      "issue": "合并同一文档中的半开字符区间。输入可能乱序，忽略空区间；重叠或首尾相接都应合并。返回升序的 [start, end] 列表。",
+      "baseline": "def solve(spans):\n    return sorted(spans)\n",
+      "publicTest": "from subject import solve\n\n\ndef test_public():\n    assert solve([[4, 7], [1, 4]]) == [[1, 7]]\n",
+      "reference": "def solve(spans):\n    merged = []\n    for start, end in sorted(spans):\n        if start >= end:\n            continue\n        if merged and start <= merged[-1][1]:\n            merged[-1][1] = max(merged[-1][1], end)\n        else:\n            merged.append([start, end])\n    return merged\n",
+      "hidden": [
+        {
+          "args": [
+            [
+              [
+                4,
+                6
+              ],
+              [
+                1,
+                8
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                10,
+                12
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              1,
+              8
+            ],
+            [
+              10,
+              12
+            ]
+          ]
+        },
+        {
+          "args": [
+            [
+              [
+                2,
+                2
+              ],
+              [
+                5,
+                5
+              ]
+            ]
+          ],
+          "expected": []
+        },
+        {
+          "args": [
+            [
+              [
+                3,
+                6
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                5,
+                7
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              1,
+              7
+            ]
+          ]
+        },
+        {
+          "args": [
+            []
+          ],
+          "expected": []
+        }
+      ]
+    },
+    {
+      "id": "tenant-dedupe",
+      "issue": "每条事件是 [租户, 请求 ID, 内容]。对相同租户的相同请求仅保留第一次出现的事件，保持原顺序。不同租户可以使用相同请求 ID。",
+      "baseline": "def solve(events):\n    seen = set()\n    result = []\n    for event in events:\n        if event[1] not in seen:\n            result.append(event)\n            seen.add(event[1])\n    return result\n",
+      "publicTest": "from subject import solve\n\n\ndef test_public():\n    assert solve([['a','1','x'],['b','1','y']]) == [['a','1','x'],['b','1','y']]\n",
+      "reference": "def solve(events):\n    seen = set()\n    result = []\n    for event in events:\n        key = tuple(event[:2])\n        if key not in seen:\n            result.append(event)\n            seen.add(key)\n    return result\n",
+      "hidden": [
+        {
+          "args": [
+            [
+              [
+                "z",
+                "a",
+                "v1"
+              ],
+              [
+                "t",
+                "a",
+                "x"
+              ],
+              [
+                "z",
+                "a",
+                "v2"
+              ],
+              [
+                "z",
+                "b",
+                "v3"
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "z",
+              "a",
+              "v1"
+            ],
+            [
+              "t",
+              "a",
+              "x"
+            ],
+            [
+              "z",
+              "b",
+              "v3"
+            ]
+          ]
+        },
+        {
+          "args": [
+            []
+          ],
+          "expected": []
+        },
+        {
+          "args": [
+            [
+              [
+                "x",
+                "",
+                "a"
+              ],
+              [
+                "x",
+                "",
+                "b"
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "x",
+              "",
+              "a"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "budget-prefix",
+      "issue": "按原顺序接纳一串非负 Token 预留量，直到下一笔超过剩余额度。恰好用完可以接纳，超额时立即停止，返回已接纳的笔数。",
+      "baseline": "def solve(sizes, budget):\n    used = 0\n    for i, size in enumerate(sizes):\n        used += size\n        if used >= budget:\n            return i\n    return len(sizes)\n",
+      "publicTest": "from subject import solve\n\n\ndef test_public():\n    assert solve([2, 3, 1], 5) == 2\n",
+      "reference": "def solve(sizes, budget):\n    for i, size in enumerate(sizes):\n        if size > budget:\n            return i\n        budget -= size\n    return len(sizes)\n",
+      "hidden": [
+        {
+          "args": [
+            [
+              0,
+              0,
+              1
+            ],
+            0
+          ],
+          "expected": 2
+        },
+        {
+          "args": [
+            [
+              6,
+              1
+            ],
+            5
+          ],
+          "expected": 0
+        },
+        {
+          "args": [
+            [],
+            0
+          ],
+          "expected": 0
+        },
+        {
+          "args": [
+            [
+              1,
+              1,
+              0
+            ],
+            2
+          ],
+          "expected": 3
+        },
+        {
+          "args": [
+            [
+              2,
+              4,
+              1
+            ],
+            5
+          ],
+          "expected": 1
+        }
+      ]
+    }
+  ]
+}

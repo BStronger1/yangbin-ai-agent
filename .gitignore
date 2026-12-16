@@ -48,6 +48,13 @@ secrets.json
 *.log
 access.txt
 runtime/
+# The two Java packages are source code, not runtime data.
+!/src/main/java/com/yangbin/yangbinaiagent/runtime/
+/src/main/java/com/yangbin/yangbinaiagent/runtime/*
+!/src/main/java/com/yangbin/yangbinaiagent/runtime/*.java
+!/src/test/java/com/yangbin/yangbinaiagent/runtime/
+/src/test/java/com/yangbin/yangbinaiagent/runtime/*
+!/src/test/java/com/yangbin/yangbinaiagent/runtime/*.java
 frontend/
 app.jar
 *.tar.gz

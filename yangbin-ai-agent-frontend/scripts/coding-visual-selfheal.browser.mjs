@@ -44,6 +44,9 @@ await context.route('**/*', async route => {
     else if (name === '/api/ai/capabilities') data = { tools: [], mcpTools: [], rag: false }
     else if (name === '/api/ai/coding/capabilities') data = { available: true, shellEnabled: false, ...(url.searchParams.get('modelProfileId') === 'system' && typeof codingSystemVision === 'boolean' ? { visionSupported: codingSystemVision } : {}) }
     else if (name === '/api/ai/coding/projects') data = [project]
+    // Wave 4 added EventSource; this legacy fixture deliberately exercises its
+    // supported cursor-poll fallback with a correctly typed, completed stream.
+    else if (/^\/api\/ai\/coding\/projects\/visual-project\/turns\/[^/]+\/events$/.test(name)) return route.fulfill({ contentType: 'text/event-stream', body: ': legacy visual fixture uses cursor polling\n\n' })
     else if (['/api/ai/coding/recent', '/api/ai/work/evidence/recent-reports'].includes(name)) data = []
     else if (name === '/api/ai/coding/images' && method === 'POST') {
       const raw = req.postDataBuffer().toString('latin1')

@@ -1,5 +1,7 @@
 # Turing 部署
 
+> 公开源码中的部署地址与账号已替换为示例占位；下列历史验收结论保留，不代表本轮部署或当前线上状态。
+
 目录：`~/apps/yangbin-ai-agent`。前端入口端口 18825，后端 18126 仅监听 loopback，不依赖 root 或 Docker。
 
 ## 安装
@@ -13,16 +15,16 @@
 ~/.local/bin/python3.12 deploy/turing/bootstrap.py \
   --model-json ~/apps/yangbin-ai-code-mother/secrets.json \
   --java ~/.local/share/recall-agent/runtime/jre21/bin/java \
-  --bind 172.16.185.103
+  --bind "$APP_BIND_ADDRESS"
 bash deploy/turing/start.sh
 ```
 
-访问 `http://172.16.185.103:18825`。浏览器会要求登录，用户名 `yangbin`，随机访问密码保存在服务器 `~/apps/yangbin-ai-agent/access.txt`。模型密钥只在 `secrets.json`，权限为 0600，不进入仓库。访问密码与模型密钥是不同的凭据。
+访问 `http://deployment-host.invalid:18825`。浏览器会要求登录，使用配置的登录用户名，随机访问密码保存在服务器 `~/apps/yangbin-ai-agent/access.txt`。模型密钥只在 `secrets.json`，权限为 0600，不进入仓库。访问密码与模型密钥是不同的凭据。
 
-校园网入口为 HTTP；推荐通过 SSH 加密隧道访问个人实例：
+历史内网入口为 HTTP；推荐通过 SSH 加密隧道访问个人实例：
 
 ```bash
-ssh -N -L 18825:172.16.185.103:18825 zzl-zhouyangbin@172.16.185.103
+ssh -N -L 18825:deployment-host.invalid:18825 deployment-user@deployment-host.invalid
 ```
 
 随后打开 `http://localhost:18825`。外网发布须配置 HTTPS 入口。
@@ -46,10 +48,10 @@ ssh -N -L 18825:172.16.185.103:18825 zzl-zhouyangbin@172.16.185.103
 
 - 嵌入服务：`127.0.0.1:18128`，复用 `~/apps/agent-workbench/runtime/ai-venv` 与已有模型缓存，以离线模式加载，不启动或改动原 workbench 服务。
 - MCP 服务：`127.0.0.1:18127`，运行本项目 `mcp.jar`，读取 `knowledge/*.md`。
-- 后端：`127.0.0.1:18126`；代理入口维持 `172.16.185.103:18825`。
+- 后端：`127.0.0.1:18126`；代理入口维持 `deployment-host.invalid:18825`。
 - 启动顺序为嵌入服务 → MCP → 后端 → 入口；每项依赖就绪后才启动下一项。
 - `secrets.json` 中 `RAG_ENABLED`、`MCP_ENABLED`、`TERMINAL_ENABLED` 为 `true`。`INTERNAL_API_TOKEN` 只由入口代理注入，不应发给浏览器。
-- 终端以 `zzl-zhouyangbin` 的系统权限执行，默认目录 `tmp/terminal/`，30 秒超时、32768 字符输出上限；不是容器或权限沙箱。不要暴露给不可信用户。
+- 终端以 `deployment-user` 的系统权限执行，默认目录 `tmp/terminal/`，30 秒超时、32768 字符输出上限；不是容器或权限沙箱。不要暴露给不可信用户。
 - 当前知识库来自三个内置 Markdown 文档；修改后需要重新构建后端，并同步 `knowledge/` 给 MCP。不是在线上传系统。
 - 构建验证先打包 MCP 模块，再运行主项目的 12 项测试，命令见根 README。
 - 升级脚本 `enable-features.py` 使用项目目录中的可信 `features.tar.gz`，备份到 `releases/before-features-*`，保留原账号密码和模型密钥。

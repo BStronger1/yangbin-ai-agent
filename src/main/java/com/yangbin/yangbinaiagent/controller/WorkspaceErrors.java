@@ -6,7 +6,7 @@ import java.util.Map;
 @RestControllerAdvice(assignableTypes={KnowledgeController.class,McpController.class,PlannerController.class,WorkEvidenceController.class})
 public class WorkspaceErrors {
  @ExceptionHandler({IllegalArgumentException.class,MaxUploadSizeExceededException.class})
- public ResponseEntity<?> bad(Exception e){return ResponseEntity.badRequest().body(Map.of("message",e instanceof MaxUploadSizeExceededException?"文件过大，最多 1 MB":e.getMessage()));}
+ public ResponseEntity<?> bad(Exception e){return ResponseEntity.badRequest().body(Map.of("message",e instanceof MaxUploadSizeExceededException?"文件过大，单文件最多 5 MB":e.getMessage()));}
  @ExceptionHandler(IllegalStateException.class)
  public ResponseEntity<?> conflict(IllegalStateException e){return ResponseEntity.status(409).body(Map.of("message",e.getMessage()));}
  @ExceptionHandler(Exception.class)

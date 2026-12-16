@@ -6,6 +6,7 @@ export const codingApi = {
   uploadImage: file => { const form = new FormData(); form.append('file', file); return data(api.post(`${root}/images`, form)) },
   imageUrl: id => `${api.defaults.baseURL}${root}/images/${encodeURIComponent(id)}/content`,
   projects: () => data(api.get(`${root}/projects`)),
+  compareCandidates: (id, candidateIds) => data(api.post(`${root}/projects/${encodeURIComponent(id)}/candidates/compare`, candidateIds ? { candidateIds } : {})),
   recovery: id => data(api.get(`${root}/projects/${encodeURIComponent(id)}/recovery`)),
   acceptRecovery: (id, token) => data(api.post(`${root}/projects/${encodeURIComponent(id)}/recovery/accept`, {token, acceptCurrentFiles:true})),
   createProject: (name, source = "server") => data(api.post(`${root}/projects`, { name, source })),

@@ -9,18 +9,30 @@ import { boundedText } from './context-store.mjs';
 
 import { protectedPart, resolveWorkspacePath } from './workspace-path.mjs';
 import { runUiVisualCheck } from './ui-visual-check.mjs';
+import { normalizeKnowledgeQuery, boundedKnowledgeResult } from './knowledge-tool.mjs';
+import { normalizeSkillLookup, skillLookupMetadata, boundedSkillLookupResult, SkillLookupError } from './skill-tool.mjs';
+import { normalizeExternalMcpCall, externalMcpApprovalSummary, boundedExternalMcpResult } from './external-mcp-tool.mjs';
+import { PolicyEngine, PolicyError, isPolicyGuarded, readWorkspacePolicy } from './policy-engine.mjs';
 
 const LIMIT = 64 * 1024;
 export class ToolRuntime {
-  constructor({ workspace, approvalMode = 'on-risk', allowShell = false, emit = () => {}, signal, contextStore, onLimit = () => {}, approvalTimeoutMs = 300000, execution, fileJournal, operationCheckpoint }) {
+  constructor({ workspace, approvalMode = 'on-risk', allowShell = false, emit = () => {}, signal, contextStore, onLimit = () => {}, approvalTimeoutMs = 300000, execution, fileJournal, operationCheckpoint, knowledgeSearch, skillLookup, externalMcpCall, dynamicPreview, visualReviewer }) {
+    if (approvalMode === 'on_demand') approvalMode = 'on-risk';
     if (!['ask', 'on-risk', 'allow'].includes(approvalMode)) throw new Error('Invalid approval mode');
     this.workspace = path.resolve(workspace); this.approvalMode = approvalMode;
+    // A ToolRuntime is created for each user turn; counters never leak to the next turn.
+    this.policy = new PolicyEngine({source:()=>readWorkspacePolicy(this.workspace)});
     this.workPurpose=execution?.workTransferPurpose;
     this.allowWorkTests=execution?.allowWorkTests===true;
     if ((this.workPurpose || execution?.authorizeWorkTools) && (!['ANALYZE','PROPOSE_PATCH'].includes(this.workPurpose) || execution?.authorizeWorkTools!==true)) throw new Error('Invalid Work transfer scope');
     this.workPermissions=new Map();
     this.dispatched=new Set();
     this.contextStore = contextStore; this.allowShell = allowShell === true; this.emit = emit; this.signal = signal;
+    this.knowledgeSearch = knowledgeSearch;
+    this.skillLookup = skillLookup;
+    this.externalMcpCall = externalMcpCall;
+    this.dynamicPreview = dynamicPreview;
+    this.visualReviewer = visualReviewer;
     this.fileOperations = fileJournal || (execution?.fileJournalDir ? new FileOperations({directory:execution.fileJournalDir,identity:execution.identity,checkpoint:operationCheckpoint}) : null);
     this.pending = new Map(); this.count = 0; this.onLimit = onLimit; this.approvalTimeoutMs = Math.max(1, Math.min(approvalTimeoutMs, 300000));
     signal?.addEventListener('abort', () => this.cancel(), { once: true });
@@ -32,7 +44,7 @@ export class ToolRuntime {
   cancel() { for (const waiter of this.pending.values()) waiter(false, 'cancelled'); this.pending.clear(); for(const settle of this.workPermissions.values())settle(false); }
   async requireWorkPermission(name) {
     if (!this.workPurpose) return;
-    const read=['ping','read','list','search','code_search','repo_map','git_inspect'].includes(name);
+    const read=['ping','read','list','search','code_search','repo_map','git_inspect','knowledge_search','skill_lookup'].includes(name);
     const verify=this.workPurpose==='PROPOSE_PATCH' && this.allowWorkTests && (this.allowShell || this.publicTests) && ['verify_tests','test_snapshot'].includes(name);
     if (!read && !verify && !(this.workPurpose==='PROPOSE_PATCH' && ['write','edit','git_rollback'].includes(name))) throw new Error('Action outside Work transfer scope');
     const requestId=randomUUID();
@@ -46,25 +58,35 @@ export class ToolRuntime {
     this.signal?.throwIfAborted();
   }
   approve(id, approved) { const waiter = this.pending.get(id); if (!waiter) throw new Error('Approval expired or unknown'); waiter(approved === true, approved === true ? 'approved' : 'rejected'); }
-  async authorize(name, args, callId, {force=false}={}) {
+  async authorize(name, args, callId, {force=false,externalMcp,policyApproval}={}) {
     this.signal?.throwIfAborted();
     if (++this.count > 80) { const error = new Error('Tool limit reached (80 per turn)'); this.onLimit(error); throw error; }
+    if (isPolicyGuarded(name)) {
+      const checked = await this.policy.check(name, args);
+      if (checked.requiresApproval) {
+        force = true;
+        policyApproval = {code:'POLICY_APPROVAL_REQUIRED',reason:'项目策略要求审批此路径的写操作。'};
+      }
+    }
+    // Cancellation can arrive while the policy source performs disk/bridge I/O.
+    // Never create an approval waiter after the turn's abort listener has fired.
+    this.signal?.throwIfAborted();
     const shell = name === 'bash' || name === 'verify_tests';
     if (shell && !this.allowShell && !(name === 'verify_tests' && this.publicTests)) throw new Error(this.shellRequested ? this.sandbox.reason : 'Shell execution is disabled');
     if (name === 'ui_visual_check' && !force) return this.requireWorkPermission(name);
-    if (!force && (this.approvalMode === 'allow' || (this.approvalMode === 'on-risk' && !['write', 'edit', 'git_rollback'].includes(name) && !shell))) return this.requireWorkPermission(name);
+    if (!force && (this.approvalMode === 'allow' || (this.approvalMode === 'on-risk' && !['write', 'edit', 'git_rollback', 'external_mcp_call'].includes(name) && !shell))) return this.requireWorkPermission(name);
     const approvalId = randomUUID();
-    const reason = shell ? '在禁网隔离环境的只读工作区快照中运行验证命令；更改不会写回工作区。' : '当前模式要求确认本次工具操作。';
+    const reason = policyApproval?.reason || (name === 'external_mcp_call' ? '外部 MCP 工具可能产生外部副作用；仅在确认目标服务、工具及参数后允许本次调用。' : shell ? '在禁网隔离环境的只读工作区快照中运行验证命令；更改不会写回工作区。' : '当前模式要求确认本次工具操作。');
     const resolution = await new Promise(resolve => {
       const settle = (approved, resolutionReason) => {
         if (!this.pending.has(approvalId)) return;
         clearTimeout(timer); this.pending.delete(approvalId);
-        this.emit({ type: 'approval_resolved', approvalId, toolCallId: callId, toolName: name, approved, reason: resolutionReason });
+        this.emit({ type: 'approval_resolved', approvalId, toolCallId: callId, toolName: name, approved, reason: resolutionReason, ...(externalMcp ? {externalMcp:{...externalMcp,approvalStatus:approved ? 'approved' : 'rejected'}} : {}) });
         resolve({ approved, reason: resolutionReason });
       };
       const timer = setTimeout(() => settle(false, 'expired'), this.approvalTimeoutMs);
       this.pending.set(approvalId, settle);
-      this.emit({ type: 'approval_required', approvalId, toolCallId: callId, toolName: name, arguments: args, reason });
+      this.emit({ type: 'approval_required', approvalId, toolCallId: callId, toolName: name, arguments: args, reason, ...(policyApproval ? {policyApproval} : {}), ...(externalMcp ? {externalMcp:{...externalMcp,approvalStatus:'pending'}} : {}) });
     });
     if (!resolution.approved) {
       this.approvalDeclined = true;
@@ -73,6 +95,20 @@ export class ToolRuntime {
     }
     this.signal?.throwIfAborted();
     await this.requireWorkPermission(name);
+    return {approved:true};
+  }
+  async reservePolicy(name, args, bytes, callId, authorization) {
+    let reserved = await this.policy.reserve(name,args,bytes,authorization?.approved === true);
+    if (reserved.needsApproval) {
+      authorization = await this.authorize(name,args,callId,{force:true,policyApproval:{code:'POLICY_APPROVAL_REQUIRED',reason:'项目策略要求审批此路径的写操作。'}});
+      reserved = await this.policy.reserve(name,args,bytes,authorization?.approved === true);
+    }
+    return {...reserved, authorization};
+  }
+  async recheckPolicy(name, args, authorization) {
+    const checked = await this.policy.check(name,args);
+    // A newly added approval rule cannot inherit an earlier automatic allow.
+    if (checked.requiresApproval && !authorization?.approved) throw new PolicyError('POLICY_READ_ERROR');
   }
   async execute(name, args, callId = randomUUID()) {
     const tracker = this.verification;
@@ -95,13 +131,40 @@ export class ToolRuntime {
   async perform(name, args, callId) {
     const check = name === 'verify_tests' ? this.verification?.beginCheck() : null;
     let checkDispatched = false;
+    let committedReceipt;
+    let externalMcp;
+    let externalStarted;
+    let policyToken;
+    let authorization;
     try {
-      await this.authorize(name, args, callId);
-      this.emit({ type: 'tool_start', toolCallId: callId, toolName: name, arguments: args });
+      if (name === 'knowledge_search') args = normalizeKnowledgeQuery(args);
+      if (name === 'skill_lookup') args = normalizeSkillLookup(args);
+      if (name === 'external_mcp_call') {
+        args = normalizeExternalMcpCall(args);
+        externalMcp = {serverId:args.serverId,toolName:args.toolName,approvalStatus:this.approvalMode === 'allow' ? 'allow' : 'pending',durationMs:0};
+      }
+      const visibleArgs = externalMcp ? externalMcpApprovalSummary(args) : name === 'skill_lookup' ? skillLookupMetadata(args) : args;
+      authorization = await this.authorize(name, visibleArgs, callId, {externalMcp});
+      if (externalMcp) { externalMcp.approvalStatus = this.approvalMode === 'allow' ? 'allow' : 'approved'; externalStarted = Date.now(); }
+      this.emit({ type: 'tool_start', toolCallId: callId, toolName: name, arguments: visibleArgs, ...(externalMcp ? {externalMcp} : {}) });
       let output; let fullOutput; let details = {};
       this.signal?.throwIfAborted();
-      if (name === 'ui_visual_check') {
-        const result = await runUiVisualCheck({workspaceRoot:this.workspace, target:args.target, viewports:args.viewports, phase:args.phase});
+      if (name === 'knowledge_search') {
+        if (typeof this.knowledgeSearch !== 'function') throw new Error('当前宿主不支持知识库查询，请在账号知识库中检索');
+        const result = boundedKnowledgeResult(await this.knowledgeSearch(args, {signal:this.signal}), args.topK);
+        details.knowledgeSearch = {...args, ...result}; output = JSON.stringify(result);
+      } else if (name === 'skill_lookup') {
+        if (typeof this.skillLookup !== 'function') throw new SkillLookupError('当前宿主不支持技能查询，请在技能工作台查看指引');
+        const result = boundedSkillLookupResult(await this.skillLookup(args, {signal:this.signal}), args.limit);
+        details.skillLookup = {...skillLookupMetadata(args), ...result}; output = JSON.stringify(result);
+      } else if (name === 'external_mcp_call') {
+        if (typeof this.externalMcpCall !== 'function') throw Object.assign(new Error('当前宿主不支持外部 MCP 调用，请在 MCP 工作台检查已授权服务'), {code:'EXTERNAL_MCP_ERROR'});
+        await this.recheckPolicy(name,args,authorization);
+        const result = boundedExternalMcpResult(await this.externalMcpCall(args, {signal:this.signal,onDispatch:()=>this.dispatched.add(callId)}));
+        externalMcp = {...externalMcp,...result};
+        details.externalMcp = externalMcp; output = JSON.stringify(result);
+      } else if (name === 'ui_visual_check') {
+        const result = await runUiVisualCheck({workspaceRoot:this.workspace, target:args.target, path:args.path, previewUrl:args.previewUrl, viewports:args.viewports, phase:args.phase, dynamicPreview:this.dynamicPreview, visualReviewer:this.visualReviewer});
         this.emit({type:'visual_check', ...result});
         details.visualCheck = result; output = JSON.stringify(result);
       } else if (name === 'code_search') {
@@ -113,8 +176,11 @@ export class ToolRuntime {
       } else if (name === 'git_inspect') {
         output = await gitInspect({...args,workspace:this.workspace,signal:this.signal});
       } else if (name === 'git_rollback') {
-        const receipt = await gitRollbackFile({...args,workspace:this.workspace,resolve:this.resolve.bind(this),signal:this.signal,onDispatch:()=>this.dispatched.add(callId)});
+        const receipt = await gitRollbackFile({...args,workspace:this.workspace,resolve:async (...values)=>{await this.recheckPolicy(name,args,authorization);return this.resolve(...values);},signal:this.signal,
+          beforeWrite:async content=>{const reserved=await this.reservePolicy(name,args,Buffer.byteLength(content),callId,authorization);policyToken=reserved.token;authorization=reserved.authorization;},
+          onDispatch:()=>this.dispatched.add(callId)});
         details.rollback = receipt;
+        committedReceipt = details.mutationReceipt = {effect:'COMMITTED',phase:'COMMITTED'};
         output = JSON.stringify(receipt);
       } else if (name === 'list') {
         const location = await this.resolve(args.path || '.');
@@ -157,9 +223,11 @@ export class ToolRuntime {
           content = original.slice(0, index) + args.newText + original.slice(index + args.oldText.length);
         }
         if (typeof content !== 'string' || Buffer.byteLength(content) > LIMIT || content.includes('\0')) throw new Error('Content must be text of at most 64 KiB');
+        const reserved = await this.reservePolicy(name,args,Buffer.byteLength(content),callId,authorization);
+        policyToken=reserved.token; authorization=reserved.authorization;
         return content;
         };
-        const resolve = () => this.resolve(args.path, true);
+        const resolve = async () => {await this.recheckPolicy(name,args,authorization);return this.resolve(args.path, true);};
         const dispatch=()=>this.dispatched.add(callId);
         if(this.fileOperations) output = await this.fileOperations.mutate({name,args:{...args,path:path.relative(this.workspace,location).split(path.sep).join('/')},callId,location,content:produce,resolve,signal:this.signal,onDispatch:dispatch});
         else {
@@ -167,6 +235,7 @@ export class ToolRuntime {
           await atomicReplace({location,content,beforeHash,resolve,signal:this.signal,onDispatch:dispatch});
           output=`${name === 'edit' ? 'Edited' : 'Wrote'} ${args.path} (${Buffer.byteLength(content)} bytes)`;
         }
+        committedReceipt = details.mutationReceipt = {effect:'COMMITTED',phase:'COMMITTED'};
       } else if (name === 'verify_tests') {
         if (!this.verification || !this.allowShell) throw new Error('Test verification unavailable');
         const target = normalizeTestTarget(args.runner, args.target);
@@ -203,14 +272,26 @@ export class ToolRuntime {
         if (sourceTruncated) output += '\n[Original capture limited to 64 KiB; content beyond this was not archived.]';
       }
       this.signal?.throwIfAborted();
-      this.emit({ type: 'tool_end', toolCallId: callId, toolName: name, ok: true, output: output.slice(0, 12000) });
+      this.emit({ type: 'tool_end', toolCallId: callId, toolName: name, ok: true, output: output.slice(0, 12000), ...(details.knowledgeSearch ? {knowledgeSearch:details.knowledgeSearch} : {}), ...(details.skillLookup ? {skillLookup:details.skillLookup} : {}), ...(externalMcp ? {externalMcp} : {}), ...(committedReceipt ? {mutationReceipt:committedReceipt} : {}) });
+      this.policy.settle(policyToken,'COMMITTED'); policyToken=undefined;
       return { content: [{ type: 'text', text: output }], details };
     } catch (error) {
+      if (name === 'skill_lookup') {
+        if (!(error instanceof SkillLookupError) && !error.approvalId && error.code !== 'WORK_PERMISSION_DENIED') error.message = this.signal?.aborted ? '技能查询已取消' : '技能查询暂不可用，请稍后重试';
+        delete error.mutationReceipt;
+      }
+      if (committedReceipt) error.mutationReceipt = committedReceipt;
       if (checkDispatched && this.verification && !this.signal?.aborted) {
         this.verification.checked(check, args.runner, args.target, {status:'BLOCKED', testsRun:null, exitCode:null, snapshotHash:null});
       }
       if(error.recoveryRequired)this.onLimit(error);
-      this.emit({ type: 'tool_end', toolCallId: callId, toolName: name, ok: false, error: error.message, ...(error.approvalId ? { approvalId: error.approvalId } : {}) });
+      if (name === 'external_mcp_call') {
+        if (!(error instanceof PolicyError) && error.code !== 'EXTERNAL_MCP_ERROR' && !error.approvalId) error.message = '外部 MCP 调用未完成，请检查服务授权与执行状态';
+        error.mutationReceipt ??= {effect:this.dispatched.has(callId) ? 'UNKNOWN' : 'NO_EFFECT',phase:this.dispatched.has(callId) ? 'COMMITTING' : 'VALIDATING'};
+        if (externalMcp) externalMcp = {...externalMcp,durationMs:externalStarted ? Date.now() - externalStarted : 0,approvalStatus:error.approvalId ? 'rejected' : externalMcp.approvalStatus};
+      }
+      this.policy.settle(policyToken,error.mutationReceipt?.effect || (this.dispatched.has(callId) ? 'UNKNOWN' : 'NO_EFFECT'));
+      this.emit({ type: 'tool_end', toolCallId: callId, toolName: name, ok: false, error: error.message, ...(externalMcp ? {externalMcp,mutationReceipt:error.mutationReceipt} : {}), ...(error.policyViolation ? {errorCode:error.code,policyViolation:error.policyViolation,mutationReceipt:error.mutationReceipt} : {}), ...(error.approvalId ? { approvalId: error.approvalId } : {}) });
       throw error;
     }
   }

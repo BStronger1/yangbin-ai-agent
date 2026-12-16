@@ -151,7 +151,7 @@ class RouterFeedbackAndGuardrailsTest {
             governance.finish(lease, 1_000_000L, 0L, "SUCCEEDED");
             assertThat(governance.estimatedUsdSpent()).isEqualTo(1.32);
             assertThatThrownBy(() -> governance.reserve("deepseek", "deepseek-v4-pro", 100))
-                    .isInstanceOf(ModelGovernance.Denied.class).hasMessage("今日估算费用已达上限，已触发成本熔断");
+                    .isInstanceOf(ModelGovernance.Denied.class).hasMessage("今日估算及在途预扣费用将超出上限，已触发成本熔断");
             var restarted = governance(); restarted.setDailyUsdCap(1.0);
             assertThatThrownBy(() -> restarted.reserve("deepseek", "deepseek-v4-pro", 100)).isInstanceOf(ModelGovernance.Denied.class);
             governance.setDailyUsdCap(0); assertThat(governance.reserve("deepseek", "deepseek-v4-pro", 100)).isNotNull();

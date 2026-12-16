@@ -1,12 +1,14 @@
 # M031 集成验收与接手
 
-本轮实现位于隔离分支 `m031/integration`，路径 `F:/llm-workspace/intern/worktrees/yangbin-m031-integration`。这是课程改造的 yangbin AI Agent；保留 pi 1.3.0 执行器和已有 M025–M030 成果，不归为本轮原创。2026-10-23已完成M031部署，详见[部署验收](DEPLOYMENT-M031.md)。没有推送或付费模型调用；下文SSH受阻是首次本地集成阶段记录。
+> 公开源码中的部署地址与账号已替换为示例占位；下列历史验收结论保留，不代表本轮部署或当前线上状态。
+
+本轮实现位于隔离分支 `m031/integration`，路径 `<workspace>/worktrees/yangbin-m031-integration`。这是课程改造的 yangbin AI Agent；保留 pi 1.3.0 执行器和已有 M025–M030 成果，不归为本轮原创。2026-10-23已完成M031部署，详见[部署验收](DEPLOYMENT-M031.md)。没有推送或付费模型调用；下文SSH受阻是首次本地集成阶段记录。
 
 ## 基线与职责
 
 原项目 HEAD `4fe1b21f2097e1f18a2dcbeb88792829d8512539` 的脏状态经白名单审计，477 项必要源码/测试/公开文档迁入共同快照 `2f7a8d306638face8970a97152c709ff5f0c7193`，14 项排除。清单含来源、删除及逐文件 SHA-256；私有交接、用户数据、密钥和旧真实评测证据没有迁入。原项目源码逐字节与索引 SHA-256 复核不变；协调者随后仅更新要求的私人交接记录。
 
-Codex 管理 worktree 工具对根 intern 返回非 Git 仓库，故使用嵌套项目 Git worktree。均在 `F:/llm-workspace/intern/worktrees/yangbin-m031-<名称>`：baseline、integration、memory、mcp、a2a、loop、ui、teams；分支为 `m031/<名称>`。三个开发子智能体按并发上限分批交付，协调者统一接入运行入口、锁文件、Java DTO/路由、CI与交接；专项采用单提交 cherry-pick，未重复合并整条历史。详见 [接口责任表](M031-CONTRACTS.md)。
+Codex 管理 worktree 工具对根 intern 返回非 Git 仓库，故使用嵌套项目 Git worktree。均在 `<workspace>/worktrees/yangbin-m031-<名称>`：baseline、integration、memory、mcp、a2a、loop、ui、teams；分支为 `m031/<名称>`。三个开发子智能体按并发上限分批交付，协调者统一接入运行入口、锁文件、Java DTO/路由、CI与交接；专项采用单提交 cherry-pick，未重复合并整条历史。详见 [接口责任表](M031-CONTRACTS.md)。
 
 ## 实际产品行为
 
@@ -47,11 +49,11 @@ Node 24.19.0 为本轮实际测试版本；Java 22.0.1、Maven 3.9.9；CI使用J
 
 候选离线语料正例12提取10/漏2，负例12错误候选0；检索12查询命中12，选中16含噪声4，精确率0.75，平均注入311.67 UTF-8 bytes。小合成语料不代表泛化收益。M030 N01工具步数预算与N03/B摘要length失败已做离线诊断；没有声称真实摘要质量已修复。新四组记忆、固定策略Loop、单Agent/Teams公平对照已有待批准设计冻结：11任务、30实例，协议离线8/8；仍缺真实runner和最终模型/价格/源码绑定，assertLiveLaunch固定拒绝。拟议预算不是授权，须新冻结并单独批准，无新质量结果。见[M031质量协议](M031-QUALITY-PROTOCOL.md)。
 
-2026-10-22两次SSH只读检查均被172.16.185.103:22关闭；无法核验当前服务、发布hash或备份。因此本轮未部署、未重启、未修改生产数据/账号/共享Caddy/cron/隧道/监控。`m029-20261022-8895b9ab7622`只是上轮记录，不能写成当前在线验证通过。
+2026-10-22两次SSH只读检查均被deployment-host.invalid:22关闭；无法核验当前服务、发布hash或备份。因此本轮未部署、未重启、未修改生产数据/账号/共享Caddy/cron/隧道/监控。`m029-20261022-8895b9ab7622`只是上轮记录，不能写成当前在线验证通过。
 
 发布前须恢复访问，读取当前release/数据schema/终端开关和共享服务状态，取得本项目回滚备份，再由integration部署构建产物和固定runtime源依赖，执行无付费健康/API/静态界面检查；禁止直接运行会调用真实模型的通用smoke脚本。M031记忆增量可读旧schema，但回滚前应备份整个现有用户数据，旧二进制可能丢弃未知候选字段。不得用旧备份覆盖用户新增数据，不得动共享主机或回放历史评测。
 
-私有完整证据：`F:/llm-workspace/intern/tmp/m031-evidence/`。所有worktree保留供复核；原工作区仍是旧源码，后续开发须进入integration，不能误从原HEAD继续。
+私有完整证据：`<workspace>/tmp/m031-evidence/`。所有worktree保留供复核；原工作区仍是旧源码，后续开发须进入integration，不能误从原HEAD继续。
 
 ## 历史冻结与末轮纵向验证
 

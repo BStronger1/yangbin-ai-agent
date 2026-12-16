@@ -21,6 +21,7 @@ await page.route('**/*',async route=>{
  const req=route.request(),url=new URL(req.url()),name=url.pathname,method=req.method();let data={},status=200;
  if(name.startsWith('/api/')||name.startsWith('/ppt/api/')) {
   if(name==='/api/ai/mcp')data={status:discoveryError?'ERROR':'DISCOVERED',tools:discoveryError?[]:mcpTools,timeoutMs:30000,checkedAt:stamp,note:'工具发现不等于实时健康；当前为共享资料服务。'};
+  else if(name==='/api/ai/mcp/servers')data={servers:[],maxServers:10,allowLoopback:false};
   else if(name==='/api/ai/mcp/history'&&method==='DELETE'){mcpHistory.splice(0);data={cleared:true};}
   else if(name==='/api/ai/mcp/history')data=mcpHistory;
   else if(name==='/api/ai/mcp/call'){
@@ -64,7 +65,7 @@ await page.route('**/*',async route=>{
 });
 async function shot(name){const cdp=await page.context().newCDPSession(page);const result=await cdp.send('Page.captureScreenshot',{format:'png'});await fs.writeFile(path.join(out,name),Buffer.from(result.data,'base64'));await cdp.detach();}
 try {
- await page.goto('http://partners-fixture.test/mcp');await page.getByLabel('timezone',{exact:true}).waitFor();
+ await page.goto('http://127.0.0.1:43879/mcp');await page.getByLabel('timezone',{exact:true}).waitFor();
  assert.equal(await page.getByLabel('timezone',{exact:true}).inputValue(),'Asia/Singapore');assert.match(await page.getByTestId('mcp-status').innerText(),/4/);checks.discoveredWithTypedForm=true;
  await page.getByLabel('timezone',{exact:true}).fill('');await page.getByRole('button',{name:'运行工具',exact:true}).click();assert.match(await page.getByRole('alert').innerText(),/必填/);assert.equal(mcpCalls.length,0);checks.requiredValidation=true;
  await page.getByLabel('timezone',{exact:true}).fill('UTC');await page.getByRole('button',{name:'运行工具',exact:true}).click();await page.getByTestId('mcp-result-status').waitFor();assert.equal(await page.getByTestId('mcp-result-status').innerText(),'SUCCEEDED');assert.match(await page.getByTestId('mcp-result').innerText(),/2026-10-19/);checks.actualResultRendered=true;
@@ -75,7 +76,7 @@ try {
  await page.locator('aside button.item').filter({hasText:'external_searchImages'}).click();assert.ok(await page.getByRole('button',{name:'运行工具',exact:true}).isDisabled());checks.invalidSchemaAndUnexposedToolDisabled=true;
  await page.locator('aside button.item').filter({hasText:'currentTime'}).click();lostResponse=true;await page.getByRole('button',{name:'运行工具',exact:true}).click();await page.getByRole('button',{name:'确认同一调用'}).waitFor();const id=mcpCalls.at(-1).requestId;await page.getByRole('button',{name:'确认同一调用'}).click();await page.waitForFunction(()=>!document.querySelector('[aria-label=timezone]').disabled);assert.equal(mcpCalls.at(-1).requestId,id);assert.equal(mcpHistory.filter(r=>r.id===id).length,1);checks.uncertainRetryUsesSameId=true;
  await page.getByLabel('接收 MCP 结果的伙伴').selectOption('office');await page.getByRole('button',{name:'引用到伙伴',exact:true}).click();await page.locator('.composer-attachments').filter({hasText:'MCP结果'}).waitFor();assert.match(page.url(),/partners\/office\?resource=/);assert.match(await page.getByLabel('发给伙伴的消息').inputValue(),/MCP/);assert.equal(requests.length,0);checks.partnerAttachmentWithoutModelCall=true;
- await page.goto('http://partners-fixture.test/mcp');await page.getByLabel('timezone',{exact:true}).waitFor();await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>document.querySelector('.studio-sidebar').getBoundingClientRect().right<=1);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await shot('mcp-mobile.png');checks.mobileFits=true;
+ await page.goto('http://127.0.0.1:43879/mcp');await page.getByLabel('timezone',{exact:true}).waitFor();await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>document.querySelector('.studio-sidebar').getBoundingClientRect().right<=1);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await shot('mcp-mobile.png');checks.mobileFits=true;
  await page.setViewportSize({width:1440,height:1000});await shot('mcp-desktop.png');page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'清空历史'}).click();await page.getByText('还没有调用记录。').waitFor();assert.equal(mcpHistory.length,0);assert.equal(files.length,1);checks.clearHistoryKeepsPartnerResource=true;
  discoveryError=true;await page.getByRole('button',{name:'刷新',exact:true}).click();await page.getByText('服务状态未取得 · 0 项').waitFor();checks.discoveryFailureExplicit=true;
  discoveryError=false;await page.getByRole('button',{name:'刷新',exact:true}).click();await page.getByLabel('timezone',{exact:true}).waitFor();checks.discoveryRecovery=true;

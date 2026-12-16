@@ -67,6 +67,23 @@ class CodingLocalFilesTest {
         assertThatThrownBy(()->service.claimLocal(s.id,client,request)).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(()->service.completeLocal(s.id,new CodingService.LocalResult(client,request,true,"written"))).isInstanceOf(IllegalStateException.class);
     }
+    @Test void policyBridgeIsOwnerBoundReadOnlyAndDoesNotCreateCandidateReceipts()throws Exception {
+        var s=fresh();String client=id();var ready=new CountDownLatch(1);var done=new CountDownLatch(1);var release=new CountDownLatch(1);
+        var ids=List.of(id(),id(),id());
+        runtime.action=(r,e,q)->{
+            for(int i=0;i<3;i++)e.accept(Map.of("type","local_fs","requestId",ids.get(i),"operation",List.of("ping","policy_snapshot","policy_prepare").get(i),"arguments",i==2?Map.of("operation","write","arguments",Map.of("path","a.txt","content","x")):Map.of()));
+            ready.countDown();for(int i=0;i<3;i++)assertThat(q.poll(5,TimeUnit.SECONDS)).containsEntry("type","local_fs_result");
+            done.countDown();release.await(5,TimeUnit.SECONDS);
+        };
+        try {
+            service.submit(s.id,turn(client,"react","allow"));assertThat(ready.await(5,TimeUnit.SECONDS)).isTrue();
+            try(var other=UserContext.open(TaskWorkflowTest.B)){assertThatThrownBy(()->service.localRequests(s.id,client)).isInstanceOf(IllegalArgumentException.class);}
+            for(String request:ids){service.claimLocal(s.id,client,request,1);service.completeLocal(s.id,new CodingService.LocalResult(client,request,true,"{}"));}
+            assertThat(done.await(5,TimeUnit.SECONDS)).isTrue();
+            assertThat(service.localReceiptList(s.id,client)).isEmpty();
+            assertThat(service.session(s.id).events).noneMatch(e->"local_fs".equals(e.get("type")));
+        } finally {release.countDown();}
+    }
     @Test void mutationReceiptIsValidatedAndForwardedWithoutBeingACandidateReceipt()throws Exception {
         var s=fresh();String client=id(),request=id();var ready=new CountDownLatch(1);var done=new CountDownLatch(1);var release=new CountDownLatch(1);
         var receipt=Map.<String,Object>of("effect","NO_EFFECT","phase","VALIDATING");

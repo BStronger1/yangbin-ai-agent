@@ -1,9 +1,11 @@
 package com.yangbin.yangbinaiagent.controller;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.yangbin.yangbinaiagent.mcp.McpWorkbench;
+import com.yangbin.yangbinaiagent.mcp.ExternalMcpRegistry;
 import com.yangbin.yangbinaiagent.work.*;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
@@ -14,6 +16,12 @@ public class McpController {
  public record Call(String name,JsonNode arguments,String requestId){}
  public record Attach(String partnerId){}
  @GetMapping public Object list(){return service.catalog();}
+ @GetMapping("/servers") public Object externalServers()throws Exception{return service.externalServers();}
+ @PostMapping("/servers") public Object saveExternalServer(@RequestBody ExternalMcpRegistry.Input input)throws Exception{return service.saveExternalServer(input);}
+ @DeleteMapping("/servers/{id}") public Object deleteExternalServer(@PathVariable String id)throws Exception{service.deleteExternalServer(id);return Map.of("deleted",true);}
+ @DeleteMapping("/servers") public Object deleteExternalServerByQuery(@RequestParam String id)throws Exception{return deleteExternalServer(id);}
+ @PostMapping("/servers/{id}/discover") public Object discoverExternalServer(@PathVariable String id)throws Exception{return service.discoverExternalServer(id);}
+ @PostMapping("/servers/{id}/call") public Object callExternalServer(@PathVariable String id,@RequestBody ExternalMcpRegistry.CallInput input)throws Exception{return service.callExternalServer(id,input);}
  @PostMapping("/call") public Object call(@RequestBody Call request)throws Exception{if(request==null)throw new IllegalArgumentException("缺少调用参数");return service.call(request.requestId(),request.name(),request.arguments());}
  @GetMapping("/history") public Object history()throws Exception{return service.history();}
  @GetMapping("/history/{id}") public Object get(@PathVariable String id)throws Exception{return service.get(id);}
@@ -25,6 +33,7 @@ public class McpController {
   var entry=service.get(id);if(!entry.success())throw new IllegalArgumentException("只能引用成功的工具结果");
   return resources.importMcp(input.partnerId(),entry.id(),service.markdown(id));
  }
+ @ExceptionHandler(ResponseStatusException.class) public ResponseEntity<?> denied(ResponseStatusException e){return ResponseEntity.status(e.getStatusCode()).body(Map.of("message",e.getReason()==null?"请求被拒绝":e.getReason()));}
  @ExceptionHandler(IllegalArgumentException.class) public ResponseEntity<?> invalid(IllegalArgumentException e){return ResponseEntity.badRequest().body(Map.of("message",e.getMessage()==null?"参数无效":e.getMessage()));}
  @ExceptionHandler(IllegalStateException.class) public ResponseEntity<?> conflict(IllegalStateException e){return ResponseEntity.status(409).body(Map.of("message",e.getMessage()==null?"操作暂不可用":e.getMessage()));}
  @ExceptionHandler(Exception.class) public ResponseEntity<?> failed(Exception e){return ResponseEntity.status(503).body(Map.of("message","MCP 服务暂未完成，请刷新记录确认状态，不会自动重试工具调用。"));}

@@ -26,7 +26,7 @@ const traces = [failed,
   { ...failed, traceId: 'd'.repeat(32), status: 'CANCELLED', failureCategory: 'CANCELLED', spans: [] },
 ];
 const exported = { schemaVersion: 'yangbin-eval-case-v1', exportedAt: 1796000000000, ...failed, redacted: true };
-const errors = [], calls = [], checks = {};
+const errors = [], calls = [], checks = {}, consoleErrors = [], expectedConsoleErrors = [];
 let tracesMode = 'available';
 let exportMode = 'valid', downloadCount = 0;
 const browser = await chromium.launch({ headless: true, ...(process.env.CHROME_EXECUTABLE_PATH ? { executablePath: process.env.CHROME_EXECUTABLE_PATH } : {}) });
@@ -34,6 +34,12 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, acceptDownloads: true });
   page.setDefaultTimeout(10000);
   page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (message.type() !== 'error') return;
+    const diagnostic = { text: message.text(), url: message.location().url };
+    if (tracesMode === 'missing' && diagnostic.url === origin + '/api/ai/governance/traces?limit=200' && /^Failed to load resource: the server responded with a status of 404\b/.test(diagnostic.text)) expectedConsoleErrors.push(diagnostic);
+    else consoleErrors.push(diagnostic);
+  });
   page.on('download', () => downloadCount++);
   await page.route('**/*', async route => {
     const request = route.request(), url = new URL(request.url()), name = url.pathname;
@@ -43,6 +49,10 @@ try {
       if (name === '/api/auth/me') return route.fulfill({ json: { user: { id: 'fixture-owner', username: 'trace-test', role: 'user', csrf: 'fixture' } } });
       if (name === '/api/ai/governance') return route.fulfill({ json: { day: '2026-11-30', timezone: 'UTC', limits: { dailyRequests: 100, dailyTokens: 200000, accountConcurrency: 2 }, requests: 4, budgetChargedTokens: 500, knownTokens: 500, unknownUsageRequests: 0, active: 0, remainingTokens: 199500 } });
       if (name === '/api/ai/governance/events') return route.fulfill({ json: [] });
+      if (request.method() === 'GET' && name === '/api/ai/governance/analytics') {
+        assert.equal(url.search, '');
+        return route.fulfill({ json: { totalSamples: traces.length, byRouterTier: [], byTaskType: [], failureBreakdown: [], spanKindStats: [], dagSummary: { dagTaskCount: 0, candidateDagTaskCount: 0, avgConcurrency: 0, avgSavedDurationMs: 0, observationalEstimate: true } } });
+      }
       if (name === '/api/ai/manus/memory') return route.fulfill({ json: { text: '' } });
       if (name === '/api/ai/capabilities') return route.fulfill({ json: { router: { enabled: false } } });
       if (name === '/api/ai/governance/traces') return tracesMode === 'missing' ? route.fulfill({ status: 404, json: { message: 'Not available' } }) : route.fulfill({ json: tracesMode === 'empty' ? [] : traces });
@@ -132,7 +142,10 @@ try {
   checks.emptyState = true;
   assert.deepEqual(errors, []);
   checks.noPageErrors = true;
+  assert.deepEqual(consoleErrors, []);
+  assert.equal(expectedConsoleErrors.length, 1);
+  checks.onlyExplicitMissingTracesConsoleDiagnostic = true;
 } finally {
   await browser.close();
 }
-console.log(JSON.stringify({ passed: Object.keys(checks).length, checks }));
+console.log(JSON.stringify({ passed: Object.keys(checks).length, checks, pageErrors: errors, consoleErrors, expectedConsoleErrors }));

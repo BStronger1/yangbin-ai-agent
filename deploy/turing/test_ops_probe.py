@@ -35,16 +35,16 @@ class OperationsProbeTest(unittest.TestCase):
 
     def test_configured_lan_gateway_routes_to_local_bind(self):
         (self.root / 'secrets.json').write_text(json.dumps({'env': {
-            'PUBLIC_BIND': '172.16.185.103', 'PUBLIC_PORT': '18825', 'MODEL_API_KEY': 'private-marker'}}))
+            'PUBLIC_BIND': '192.0.2.103', 'PUBLIC_PORT': '18825', 'MODEL_API_KEY': 'private-marker'}}))
         with patch('ops_probe.socket.socket') as factory:
             address = ops_probe.configured_gateway(self.root)
-            factory.return_value.__enter__.return_value.bind.assert_called_once_with(('172.16.185.103', 0))
-        self.assertEqual(address, ('172.16.185.103', 18825))
+            factory.return_value.__enter__.return_value.bind.assert_called_once_with(('192.0.2.103', 0))
+        self.assertEqual(address, ('192.0.2.103', 18825))
         with patch('ops_probe.http.client.HTTPConnection') as connection:
             connection.return_value.getresponse.return_value.status = 200
             connection.return_value.getresponse.return_value.read.return_value = b'{"user":null}'
             report = ops_probe.probe('gateway', gateway_address=address)
-            connection.assert_called_once_with('172.16.185.103', 18825, timeout=2)
+            connection.assert_called_once_with('192.0.2.103', 18825, timeout=2)
         self.assertTrue(report['healthy'])
         self.assertNotIn('private-marker', json.dumps(report))
 

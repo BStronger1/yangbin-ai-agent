@@ -169,7 +169,7 @@ class MultimodalRagTest {
         assertThatThrownBy(() -> disabled.upload(upload("scan.png", "image/png", png()))).hasMessageContaining("OCR");
         assertThatThrownBy(() -> disabled.upload(upload("scan.pdf", "application/pdf", pdf(true)))).hasMessageContaining("扫描 PDF");
         assertThatThrownBy(() -> disabled.upload(upload("fake.jpg", "image/jpeg", png()))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> disabled.upload(upload("huge.png", "image/png", new byte[1024*1024+1]))).hasMessageContaining("1 MB");
+        assertThatThrownBy(() -> disabled.upload(upload("huge.png", "image/png", new byte[5*1024*1024+1]))).hasMessageContaining("5 MB");
     }
 
     @Test void atomicTableAndFigureChunksAndNumericCitationRejection() {

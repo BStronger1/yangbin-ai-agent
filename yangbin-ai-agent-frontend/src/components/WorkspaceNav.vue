@@ -1,4 +1,5 @@
 <script setup>
+defineEmits(['commands', 'inspect'])
 import { computed, ref, watch } from 'vue'
 import { auth, setUser } from '../auth'
 import { api } from '../workspace-api'
@@ -28,11 +29,14 @@ const active = to => {
 }
 </script>
 <template>
-  <header class="mobile-bar"><RouterLink to="/assistant?mode=chat" class="studio-brand">yangbin<span>AI</span></RouterLink><button @click="expanded = !expanded" :aria-expanded="expanded" aria-controls="studio-sidebar" aria-label="打开或关闭导航"><StudioIcon :name="expanded ? 'close' : 'menu'" /></button></header>
+  <header class="mobile-bar"><RouterLink to="/assistant?mode=chat" class="studio-brand">yangbin<span>AI</span></RouterLink><button class="quick" aria-label="打开命令面板" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" @click="$emit('commands')">⌘ K</button><button @click="expanded = !expanded" :aria-expanded="expanded" aria-controls="studio-sidebar" aria-label="打开或关闭导航"><StudioIcon :name="expanded ? 'close' : 'menu'" /></button></header>
   <button v-if="expanded" class="sidebar-scrim" aria-label="关闭导航" @click="expanded = false"></button>
   <aside id="studio-sidebar" class="studio-sidebar" :class="{ expanded }">
     <RouterLink to="/assistant?mode=chat" class="studio-brand">yangbin<span>AI</span></RouterLink>
-    <div class="sidebar-caption">YOUR WORK, WITH AI</div><div class="workspace-switcher" role="group" aria-label="顶层工作空间" data-testid="workspace-switcher"><button :class="{chosen:!codingSpace}" :aria-pressed="!codingSpace" data-testid="workspace-assistant" @click="switchWorkspace('assistant')"><StudioIcon name="spark" :size="18"/>通用助手</button><button :class="{chosen:codingSpace}" :aria-pressed="codingSpace" data-testid="workspace-coding" @click="switchWorkspace('coding')"><StudioIcon name="layout" :size="18"/>Coding Agent</button></div>
+    <div class="quick-tools">
+      <button class="quick" aria-label="打开命令面板" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" @click="$emit('commands')">命令 <kbd>Ctrl K</kbd></button>
+      <button class="quick" @click="$emit('inspect')">Inspector</button>
+    </div><div class="workspace-switcher" role="group" aria-label="顶层工作空间" data-testid="workspace-switcher"><button :class="{chosen:!codingSpace}" :aria-pressed="!codingSpace" data-testid="workspace-assistant" @click="switchWorkspace('assistant')"><StudioIcon name="spark" :size="18"/>通用助手</button><button :class="{chosen:codingSpace}" :aria-pressed="codingSpace" data-testid="workspace-coding" @click="switchWorkspace('coding')"><StudioIcon name="layout" :size="18"/>Coding Agent</button></div>
     <nav aria-label="主导航">
       <RouterLink v-for="link in links" :key="link.to" :to="link.to" :class="{ selected: active(link.to), 'new-work': link.to === '/work' }"><StudioIcon :name="link.icon" :size="21" /><span>{{ link.name }}</span></RouterLink>
       <div class="nav-label">历史与扩展</div>
@@ -55,6 +59,11 @@ const active = to => {
   </aside>
 </template>
 <style scoped>
+.quick-tools{display:flex;gap:6px;margin:12px 0 16px}
+.quick-tools button,.mobile-bar button.quick{font-size:12px;background:white;color:#334155;border:1px solid #d2dae6;border-radius:8px;padding:8px;flex:1}
+.quick-tools button:hover{color:#1d4ed8;border-color:#2563eb}
+.quick kbd{font-size:11px;margin-left:4px}
+.mobile-bar button.quick{margin-left:auto;flex:none;width:auto}
 .studio-sidebar{position:fixed;inset:0 auto 0 0;width:236px;background:var(--yb-bg-canvas);border-right:1px solid var(--yb-border);z-index:40;display:flex;flex-direction:column;padding:26px 14px 0;overflow-y:auto;color:var(--yb-ink-secondary)}
 .studio-brand{display:flex;align-items:center;gap:8px;font-size:25px;letter-spacing:-1px;font-weight:750;padding:0 12px;color:var(--yb-ink)}.studio-brand span{font-size:11px;letter-spacing:.3px;padding:4px 7px;border-radius:var(--yb-radius-sm);background:var(--yb-accent-soft);border:1px solid #dbeafe;color:var(--yb-accent);font-weight:700}.sidebar-caption{font-size:9px;color:var(--yb-ink-muted);letter-spacing:1.7px;margin:12px 12px 28px}
 .workspace-switcher{display:flex;flex-direction:column;gap:4px;margin:0 0 18px;padding:5px;border:1px solid var(--yb-border);border-radius:var(--yb-radius-md);background:var(--yb-bg-surface);box-shadow:var(--yb-shadow-sm)}.workspace-switcher button{display:flex;gap:9px;align-items:center;padding:10px;border:1px solid transparent;border-radius:var(--yb-radius-sm);background:transparent;color:var(--yb-ink-muted);font-size:12px;text-align:left}.workspace-switcher button:hover{background:var(--yb-bg-subtle)}.workspace-switcher button.chosen{background:var(--yb-accent-soft);border-color:#dbeafe;color:var(--yb-accent);font-weight:650}

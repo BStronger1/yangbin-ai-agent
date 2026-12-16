@@ -97,7 +97,7 @@ public class PrivateChatModels {
                     return sanitize(delegate.call(prompt),selected.apiKey(),explicitUsage.get());
                 }catch(Exception e){throw new IllegalStateException("个人模型请求未完成，请检查 API Key、地址、模型名称及额度");}
             }
-            @Override public Flux<ChatResponse> stream(Prompt prompt){return Flux.defer(()->Flux.just(call(prompt)));}
+            @Override public Flux<ChatResponse> stream(Prompt prompt){return Flux.defer(()->Flux.just(new ModelStreaming.CompletedResponse(call(prompt))));}
             @Override public String toString(){return "PrivateChatModel["+selected.snapshot().profileId()+"]";}
         };
         return governance==null?model:governance.govern(model,selected.snapshot().provider(),selected.snapshot().model());

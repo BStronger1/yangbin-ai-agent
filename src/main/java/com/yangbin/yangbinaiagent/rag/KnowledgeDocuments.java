@@ -3,6 +3,9 @@ package com.yangbin.yangbinaiagent.rag;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.yangbin.yangbinaiagent.security.UserContext;
+import com.yangbin.yangbinaiagent.runtime.AgentEventBus;
+import com.yangbin.yangbinaiagent.runtime.AgentRuntimeEvent;
+import static com.yangbin.yangbinaiagent.rag.OfficeAndRepoIngestParser.*;
 import com.yangbin.yangbinaiagent.work.VisionFallbackClient;
 import com.yangbin.yangbinaiagent.work.VisionImageProcessor;
 import com.itextpdf.kernel.pdf.*;
@@ -14,7 +17,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.*;
-import java.nio.charset.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -38,6 +41,8 @@ public class KnowledgeDocuments {
     private final MultimodalDocumentParser parser;
     private final VisionFallbackClient ocr;
     private final KnowledgeAssets assets;
+    private AgentEventBus events;
+    @Autowired void setEventBus(AgentEventBus events) { this.events = events; }
     public KnowledgeDocuments(@Qualifier("loveAppVectorStore") VectorStore store, LoveAppDocumentLoader loader,
             ObjectMapper json,@Value("${app.rag.upload-dir:tmp/knowledge}") String directory) throws IOException {
         this(store,loader,json,directory,new HybridRetrievalEngine());
@@ -65,20 +70,40 @@ public class KnowledgeDocuments {
             }
         }
     }
-    public List<Entry> list(){return entries.values().stream().filter(this::visible).sorted(Comparator.comparing(Entry::filename)).map(e->new Entry(e.id(),e.filename(),"",e.state(),e.chunks(),e.builtin(),e.error(),e.owner(),e.parseMode(),e.pageCount(),e.tableCount(),e.figureCount(),List.of())).toList();}
+    public List<Entry> list(){return entries.values().stream().filter(this::visible).sorted(Comparator.comparing(Entry::filename)).map(KnowledgeDocuments::summary).toList();}
+    private static Entry summary(Entry e){return new Entry(e.id(),e.filename(),"",e.state(),e.chunks(),e.builtin(),e.error(),e.owner(),e.parseMode(),e.pageCount(),e.tableCount(),e.figureCount(),List.of());}
     private boolean visible(Entry e){return e.builtin()||e.owner().equals(UserContext.current().id());}
     public Entry detail(String id){var e=entries.get(id);if(e==null||!visible(e))throw new IllegalArgumentException("文档不存在");return e;}
     public synchronized Entry upload(MultipartFile file) throws IOException {
-        if(file.isEmpty()||file.getSize()>1024*1024)throw new IllegalArgumentException("请选择不超过 1 MB 的文档");
+        String owner = UserContext.current().id();
+        long started = System.nanoTime();
         checkQuota();
-        String name=Optional.ofNullable(file.getOriginalFilename()).orElse("");
-        if(name.length()>120||name.contains("/")||name.contains("\\")||name.chars().anyMatch(Character::isISOControl))throw new IllegalArgumentException("无效文件名");
-        String lower=name.toLowerCase(Locale.ROOT),text,parseMode="text";
+        String name = file.getOriginalFilename();
+        if (!safeName(name, false)) throw new IllegalArgumentException("无效文件名");
+        String ext = extension(name), mimeType = media(file.getContentType());
+        byte[] bytes = read(file);
+        String text, parseMode="text";
+        if (!supports(name) && !TranscriptMediaIngestParser.supports(name)
+                && !Set.of("md", "txt").contains(ext) && !matchesBinary(name, mimeType, bytes))
+            throw new IllegalArgumentException("不支持的文档或文件内容与 MIME 不符");
         int pageCount=0;
         List<MultimodalDocumentParser.ParsedBlock> blocks=List.of();
         Map<String,MultimodalDocumentParser.PreviewAsset> previews=new LinkedHashMap<>();
-        if(lower.endsWith(".pdf")) {
-            var out=new StringBuilder();byte[] bytes=file.getBytes();int lowDensityPages=0;
+        if (TranscriptMediaIngestParser.supports(name)) {
+            String transcriptRaw = plain(ext, mimeType, bytes);
+            var parsed = TranscriptMediaIngestParser.parse(name, transcriptRaw);
+            blocks = parsed.blocks();
+            pageCount = parsed.pageCount();
+            parseMode = parsed.parseMode();
+            text = structuredText(blocks);
+        } else if (supports(name)) {
+            var parsed = parser.parse(name, mimeType, bytes).orElseThrow();
+            blocks = parsed.blocks();
+            pageCount = parsed.pageCount();
+            parseMode = parsed.parseMode();
+            text = structuredText(blocks);
+        } else if(ext.equals("pdf")) {
+            var out=new StringBuilder();int lowDensityPages=0;
             try(var pdf=new PdfDocument(new PdfReader(new ByteArrayInputStream(bytes)))) {
                 pageCount=pdf.getNumberOfPages();
                 if(pageCount<1||pageCount>100)throw new IllegalArgumentException("PDF 最多 100 页");
@@ -88,6 +113,8 @@ public class KnowledgeDocuments {
                     out.append(pageText).append("\n");
                     if(out.length()>60000)throw new IllegalArgumentException("解析后文本最多 60000 字符");
                 }
+            } catch (com.itextpdf.kernel.exceptions.PdfException | com.itextpdf.io.exceptions.IOException | IOException malformed) {
+                throw new IllegalArgumentException("PDF 内容无效或已加密");
             }
             text=out.toString();parseMode="itext";
             if(parser.enabled()&&(lowDensityPages>0||parser.parseAllPdf())) {
@@ -98,10 +125,10 @@ public class KnowledgeDocuments {
                 } else parseMode="itext_fallback";
             }
             if(text.isBlank())throw new IllegalArgumentException("扫描 PDF 没有可索引文本；请启用多模态解析边车并确认解析成功");
-        } else if(lower.endsWith(".png")||lower.endsWith(".jpg")||lower.endsWith(".jpeg")) {
-            String mime=lower.endsWith(".png")?"image/png":"image/jpeg";
-            var prepared=new VisionImageProcessor().prepare(file.getBytes(),name,mime);
-            var parsed=parser.enabled()?parser.parse(name,prepared.mime(),prepared.bytes()):Optional.<MultimodalDocumentParser.ParsedDocument>empty();
+        } else if(mimeType.startsWith("image/")) {
+            var prepared=new VisionImageProcessor().prepare(bytes,name,mimeType);
+            String preparedName = mimeType.equals(prepared.mime()) ? name : name.substring(0, name.lastIndexOf('.')) + ".jpg";
+            var parsed=parser.enabled()?parser.parse(preparedName,prepared.mime(),prepared.bytes()):Optional.<MultimodalDocumentParser.ParsedDocument>empty();
             if(parsed.isPresent()) {
                 var result=parsed.get();blocks=result.blocks();previews.putAll(result.assets());pageCount=result.pageCount();parseMode="multimodal_sidecar";
             } else {
@@ -115,12 +142,57 @@ public class KnowledgeDocuments {
             String imageId=previewId;
             blocks=blocks.stream().map(b->b.previewAssetId().isBlank()?new MultimodalDocumentParser.ParsedBlock(b.blockId(),b.modality(),b.pageNo(),b.sectionHeading(),b.caption(),b.text(),imageId):b).toList();
             text=structuredText(blocks);
-        } else if(lower.endsWith(".md")||lower.endsWith(".txt")) {
-            try {text=StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(file.getBytes())).toString();}
-            catch(CharacterCodingException ex){throw new IllegalArgumentException("文本文件必须使用 UTF-8 编码");}
-        } else throw new IllegalArgumentException("支持 Markdown、TXT、PDF、PNG 和 JPG（不超过 1 MB）");
-        if(text.isBlank()||text.length()>60000||text.indexOf('\0')>=0)throw new IllegalArgumentException("没有可索引文本或超过 60000 字符；扫描 PDF 请先 OCR");
-        Entry e=new Entry(UUID.randomUUID().toString(),name,text,"INDEXING",0,false,"",UserContext.current().id(),parseMode,pageCount,
+        } else {
+            text = plain(ext, mimeType, bytes);
+        }
+        Entry result = persist(owner, name, text, parseMode, pageCount, blocks, previews);
+        publish(result, switch (ext) { case "jpeg" -> "jpg"; case "htm" -> "html"; default -> ext; }, started);
+        return result;
+    }
+
+    public record BatchResult(List<Entry> documents, int skipped) {}
+
+    public synchronized BatchResult uploadBatch(List<MultipartFile> files) throws IOException {
+        String owner = UserContext.current().id();
+        long started = System.nanoTime();
+        if (files == null || files.isEmpty() || files.size() > 30) throw new IllegalArgumentException("每批须为 1 至 30 个文件");
+        long total = 0;
+        for (var file : files) {
+            if (file.getSize() < 0 || file.getSize() > MAX_BYTES - total) throw new IllegalArgumentException("每批最多 5 MB");
+            total += file.getSize(); // excluded parts count too
+        }
+        List<Source> sources = new ArrayList<>();
+        for (var file : files) if (!file.isEmpty()) source(file).ifPresent(sources::add);
+        if (sources.isEmpty()) throw new IllegalArgumentException("没有可入库的代码或文本文件");
+        if (entries.values().stream().filter(e -> !e.builtin() && visible(e)).count() + sources.size() > 100)
+            throw new IllegalArgumentException("最多保存 100 个上传文档");
+        var saved = new ArrayList<Entry>();
+        try {
+            for (var item : sources) saved.add(persist(owner, item.name(), item.text(), item.format().equals("code") ? "code" : "text",
+                    0, List.of(), Map.of()));
+        } catch (RuntimeException failure) {
+            for (var entry : saved) {
+                try { delete(entry.id()); } catch (Exception cleanup) { failure.addSuppressed(cleanup); }
+            }
+            throw failure;
+        }
+        for (int i=0; i<saved.size(); i++) publish(saved.get(i), sources.get(i).format(), started);
+        return new BatchResult(saved.stream().map(KnowledgeDocuments::summary).toList(), files.size()-saved.size());
+    }
+
+    private void publish(Entry entry, String format, long started) {
+        if (events == null) return;
+        events.publish(new AgentRuntimeEvent(null, null, null, entry.owner(), AgentRuntimeEvent.Workspace.SYSTEM,
+                AgentRuntimeEvent.Stage.EXECUTION, AgentRuntimeEvent.EventType.KNOWLEDGE_INGESTED,
+                AgentRuntimeEvent.Status.SUCCEEDED, System.currentTimeMillis(), Map.of("format", format,
+                "chunkCount", entry.chunks(), "tableCount", entry.tableCount(), "durationMs", (System.nanoTime()-started)/1_000_000)));
+    }
+
+    private Entry persist(String owner, String name, String text, String parseMode, int pageCount,
+                          List<MultimodalDocumentParser.ParsedBlock> blocks, Map<String, MultimodalDocumentParser.PreviewAsset> previews) {
+        if (text.isBlank() || text.indexOf('\0') >= 0 || (!blocks.isEmpty() && text.length() > MAX_TEXT)
+                || text.lines().limit(100_001).count() > 100_000) throw new IllegalArgumentException("文档无有效文本或超过索引预算");
+        Entry e=new Entry(UUID.randomUUID().toString(),name,text,"INDEXING",0,false,"",owner,parseMode,pageCount,
                 (int)blocks.stream().filter(b->b.modality().equals("table")).count(),(int)blocks.stream().filter(b->b.modality().equals("figure")).count(),blocks);
         entries.put(e.id(),e);
         synchronized(store){

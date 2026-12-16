@@ -1,0 +1,67 @@
+{
+  "model": "deepseek-v4.1-flash-1017",
+  "previousReportSha256": "98e62170cd8ed7ed12889983045a01f740c8260d90b012aaaf7c80f995e64852",
+  "controlCommit": "ebfed754f08ab948720a6a27ee7171a2c1751c31",
+  "cases": [
+    {
+      "case": "django__django-15380",
+      "stratum": "empty",
+      "previousResolved": false
+    },
+    {
+      "case": "matplotlib__matplotlib-26208",
+      "stratum": "empty",
+      "previousResolved": false
+    },
+    {
+      "case": "django__django-11734",
+      "stratum": "empty",
+      "previousResolved": false
+    },
+    {
+      "case": "django__django-11138",
+      "stratum": "empty",
+      "previousResolved": false
+    },
+    {
+      "case": "django__django-11790",
+      "stratum": "nonempty-fail",
+      "previousResolved": false
+    },
+    {
+      "case": "matplotlib__matplotlib-20826",
+      "stratum": "nonempty-fail",
+      "previousResolved": false
+    },
+    {
+      "case": "django__django-11490",
+      "stratum": "nonempty-fail",
+      "previousResolved": false
+    },
+    {
+      "case": "pydata__xarray-6744",
+      "stratum": "nonempty-fail",
+      "previousResolved": false
+    },
+    {
+      "case": "scikit-learn__scikit-learn-12973",
+      "stratum": "pass",
+      "previousResolved": true
+    },
+    {
+      "case": "matplotlib__matplotlib-25332",
+      "stratum": "pass",
+      "previousResolved": true
+    },
+    {
+      "case": "sympy__sympy-16886",
+      "stratum": "pass",
+      "previousResolved": true
+    },
+    {
+      "case": "pydata__xarray-6599",
+      "stratum": "pass",
+      "previousResolved": true
+    }
+  ]
+}

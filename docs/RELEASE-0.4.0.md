@@ -23,5 +23,3 @@
 使用Java 21+、Node 22.19+和Python 3.12+。构建MCP模块后运行Java测试并打包，构建前端；运行 `python tools/package_release.py --out <新的绝对输出目录> --label v040-YYYYMMDD` 生成JAR、前端、独立Coding运行时及SHA256清单。Windows可通过 `YANGBIN_PACKAGE_DIR` 指定新目录后运行 `npm run package`，已有目录不会覆盖。
 
 服务器发布需核对当前版本和活动任务，保留账号、用户数据、模型配置、旧资源及可回滚运行时，验证新运行时后再切换服务。源码提交、远端CI、网站上线、下载指针和iPhone真机安装是独立状态，以各自实际收据为准；本文不代替线上或设备验收。
-
-公开发布提交从既有GitHub主分支创建，只包含产品、产品测试和构建说明。独立SWE评测脚本、冻结清单及私有验收证据保留在维护者工作区，不随本次GitHub更新发布。

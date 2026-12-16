@@ -74,6 +74,11 @@ public class RouterFeedbackStore {
     public synchronized List<FeedbackEntry> recent(String owner) {
         var entries = new ArrayList<>(read(file(owner))); Collections.reverse(entries); return List.copyOf(entries);
     }
+    /** Stable, validated snapshot for the content-free offline flywheel export. */
+    public synchronized List<FeedbackEntry> flywheelEntries(String owner) {
+        return read(file(owner)).stream().sorted(Comparator.comparingLong(FeedbackEntry::createdAt)
+                .thenComparing(FeedbackEntry::id)).toList();
+    }
     public synchronized Map<String,Object> summary(String owner) {
         var entries = read(file(owner)); var tiers = new TreeMap<String,Long>();
         for (var item : entries) tiers.merge(item.originalTier(), 1L, Long::sum);

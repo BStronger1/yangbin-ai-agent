@@ -95,7 +95,15 @@ class CodingLocalFilesEndToEndTest {
                     String rid=request.path("requestId").asText();assertThat(replies.add(rid)).isTrue();
                     var claim=ok(HttpMethod.POST,"/sessions/"+session+"/local-files/claim",Map.of("clientId",CLIENT,"requestId",rid));
                     String op=claim.path("operation").asText(),output="connected";
-                    if(op.equals("write")){assertThat(approvals).hasSize(1);Files.writeString(device.resolve("hello.txt"),claim.path("arguments").path("content").asText());output="Wrote local hello.txt";}
+                    if(op.equals("policy_snapshot"))output="{\"version\":1,\"missing\":true}";
+                    if(op.equals("policy_prepare")){
+                        var args=claim.path("arguments").path("arguments");
+                        assertThat(claim.path("arguments").path("operation").asText()).isEqualTo("write");
+                        assertThat(Files.exists(device.resolve("hello.txt"))).isFalse();
+                        var prepared=new LinkedHashMap<String,Object>();prepared.put("version",1);prepared.put("bytesWritten",args.path("content").asText().getBytes(StandardCharsets.UTF_8).length);prepared.put("beforeHash",null);
+                        output=JSON.writeValueAsString(prepared);
+                    }
+                    if(op.equals("write")){assertThat(approvals).hasSize(1);assertThat(claim.path("arguments").has("policyBeforeHash")).isTrue();assertThat(claim.path("arguments").path("policyBeforeHash").isNull()).isTrue();Files.writeString(device.resolve("hello.txt"),claim.path("arguments").path("content").asText());output="Wrote local hello.txt";}
                     if(op.equals("read"))output=Files.readString(device.resolve("hello.txt"));
                     ok(HttpMethod.POST,"/sessions/"+session+"/local-files/result",Map.of("clientId",CLIENT,"requestId",rid,"ok",true,"output",output));
                 }
@@ -106,7 +114,7 @@ class CodingLocalFilesEndToEndTest {
         assertThat(Files.readString(device.resolve("hello.txt"))).isEqualTo("hello coding\n");
         assertThat(ROOT.resolve("admin/projects/"+project+"/workspace/hello.txt")).doesNotExist();
         assertThat(call(HttpMethod.GET,"/projects/"+project+"/files",null,"admin").getStatusCode().value()).isEqualTo(409);
-        assertThat(CALLS.get()-callsBefore).isEqualTo(4);assertThat(replies).hasSize(4);
+        assertThat(CALLS.get()-callsBefore).isEqualTo(4);assertThat(replies).hasSize(7);
         assertThat(ok(HttpMethod.GET,"/sessions/"+session,null).toString()).contains("hello coding");
     }
     @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named="v1.desktop",matches="true")

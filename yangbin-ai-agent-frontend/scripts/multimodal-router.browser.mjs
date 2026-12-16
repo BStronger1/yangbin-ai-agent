@@ -11,7 +11,7 @@ const out = path.resolve(process.env.EVIDENCE_DIR || path.join(frontend, '../tar
 await fs.mkdir(out, { recursive: true })
 const origin = 'http://127.0.0.1:43875'
 const catalog = JSON.parse(await fs.readFile(path.join(frontend, '../src/main/resources/work/catalog.json'), 'utf8'))
-const checks = [], errors = [], unknown = [], external = [], feedback = [], routerRetries = [], jobs = []
+const checks = [], errors = [], unknown = [], external = [], feedback = [], routerRetries = [], jobs = [], governanceCalls = []
 const base = {
   enabled: true, applied: true, shadowOnly: false, routingModality: 'multimodal',
   tier: 'mm_ocr_text', intent: 'ocr_text_screenshot', chosenModel: 'ocr+deepseek-v4.1-flash-1017', rawModel: 'ocr+deepseek-v4.1-flash-1017',
@@ -34,6 +34,7 @@ let routerStatus = { enabled: true, multimodalEnabled: true, shadowOnly: false, 
   tierCounts: { local: 10, flash: 10, pro: 10, mm_ocr_text: 30, mm_local_vlm: 20, mm_cloud_vlm: 10, abstain: 10 } }
 let statusReads = 0
 const trace = { traceId: 'b'.repeat(32), status: 'SUCCEEDED', model: 'Qwen/Qwen2.5-VL-7B-Instruct', provider: 'fixture', durationMs: 40,
+  routerTier: 'mm_local_vlm', taskType: 'model_call', failureCategory: 'NONE',
   spans: [{ spanId: 'router-span', kind: 'router', name: 'multimodal route', status: 'SUCCEEDED', offsetMs: 0, durationMs: 12.3,
     meta: { modality: 'multimodal', tier: 'mm_local_vlm', intent: 'single_chart_ui', applied: true, prompt: 'PRIVATE_TRACE_PROMPT', images: ['PRIVATE_TRACE_IMAGE'] } }] }
 const browser = await chromium.launch({ headless: true, ...(process.env.CHROME_EXECUTABLE_PATH ? { executablePath: process.env.CHROME_EXECUTABLE_PATH } : {}) })
@@ -68,6 +69,22 @@ await context.route('**/*', async route => {
     if (name === '/api/ai/router/feedback') { feedback.push(request.postDataJSON()); return reply({ status: 'recorded' }) }
     if (name === '/api/ai/governance') return reply({ day: '2026-12-02', requests: 1, active: 0, budgetChargedTokens: 100, knownTokens: 100, unknownUsageRequests: 0, limits: { dailyRequests: 500, dailyTokens: 10000, accountConcurrency: 2 } })
     if (name === '/api/ai/governance/traces') return reply([trace])
+    // Wave8 governance reads these contracts alongside the historical trace list.
+    if (request.method() === 'GET' && name === '/api/ai/governance/traces/query') {
+      assert.deepEqual(Object.fromEntries(url.searchParams), { offset: '0', limit: '50' })
+      governanceCalls.push({ method: request.method(), path: name, query: url.search })
+      return reply({ totalMatched: 1, returnedCount: 1, offset: 0, limit: 50,
+        availableFacets: { statuses: ['SUCCEEDED'], tiers: ['mm_local_vlm'], taskTypes: ['model_call'], failureCategories: ['NONE'], spanKinds: ['router'] }, items: [trace] })
+    }
+    if (request.method() === 'GET' && name === '/api/ai/governance/analytics') {
+      assert.equal(url.search, '')
+      governanceCalls.push({ method: request.method(), path: name, query: url.search })
+      return reply({ totalSamples: 1,
+        byRouterTier: [{ routerTier: 'mm_local_vlm', count: 1, successRate: 1, p50DurationMs: 40, p95DurationMs: 40, p50TtftMs: null, avgRouterDurationMs: 12.3 }],
+        byTaskType: [{ taskType: 'model_call', count: 1, successRate: 1, p50DurationMs: 40, p95DurationMs: 40 }],
+        failureBreakdown: [], spanKindStats: [{ spanKind: 'router', count: 1, failedCount: 0, durationSampleCount: 1, totalDurationMs: 12.3, avgDurationMs: 12.3 }],
+        dagSummary: { dagTaskCount: 0, candidateDagTaskCount: 0, avgConcurrency: 0, avgSavedDurationMs: 0, observationalEstimate: true } })
+    }
     if (name === '/api/ai/governance/traces/' + trace.traceId) return reply(trace)
     if (name === '/api/ai/manus/memory') return reply({ text: '' })
     if (name === '/api/ai/coding/capabilities') return reply({ available: false })
@@ -122,6 +139,7 @@ async function governance() {
   await page.goto(origin + '/governance')
   await page.getByTestId('router-telemetry').waitFor()
   await page.waitForFunction(() => ![...document.querySelectorAll('button')].some(button => button.textContent.includes('读取中')))
+  await page.waitForFunction(() => document.querySelector('[data-testid="governance-analytics"]')?.getAttribute('aria-busy') === 'false')
 }
 async function layout(label, width) {
   await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })
@@ -298,6 +316,12 @@ try {
   mark('transport failure survives reload and retries the same UUID and payload on router-retry, never jobs')
 
   await governance()
+  assert.match(await page.getByTestId('trace-match-count').innerText(), /匹配 1 条/)
+  assert.match(await page.getByTestId('analytics-tier-table').innerText(), /mm_local_vlm/)
+  assert.match(await page.getByTestId('analytics-tier-table').innerText(), /100\.0%/)
+  assert.ok(governanceCalls.some(call => call.path === '/api/ai/governance/traces/query'))
+  assert.ok(governanceCalls.some(call => call.path === '/api/ai/governance/analytics'))
+  mark('governance query and analytics fixtures preserve the multimodal trace without fallback')
   assert.equal(await page.getByTestId('router-multimodal-status').innerText(), '多模态路由：已启用')
   for (const [tier, count] of [['mm_ocr_text', 30], ['mm_local_vlm', 20], ['mm_cloud_vlm', 10]]) {
     assert.match(await page.locator(`.telemetry-tier[data-tier="${tier}"]`).innerText(), new RegExp(`${count}\\s*· ${count}\\.0%`))
@@ -350,7 +374,7 @@ try {
   await page.screenshot({ path: path.join(out, 'failure.png'), fullPage: true })
   throw error
 } finally {
-  await fs.writeFile(path.join(out, 'report.json'), JSON.stringify({ passed: checks.length, checks, errors, unknown, external, feedback, routerRetries, jobs, syntheticTransportFailures: 1, paidModelRequests: 0, scope: 'Offline production build with fully intercepted API fixtures; no actual model quality or backend inference assertion.' }, null, 2))
+  await fs.writeFile(path.join(out, 'report.json'), JSON.stringify({ passed: checks.length, checks, errors, unknown, external, feedback, routerRetries, jobs, governanceCalls, syntheticTransportFailures: 1, paidModelRequests: 0, scope: 'Offline production build with fully intercepted API fixtures; no actual model quality or backend inference assertion.' }, null, 2))
   await browser.close()
 }
 console.log(JSON.stringify({ passed: checks.length }))

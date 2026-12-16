@@ -14,18 +14,20 @@ export async function runTeamEntry(input,options,env,runSingleAgent){
  await fs.mkdir(sessionDir,{recursive:true});
  const ledger=new BudgetLedger({maxRequests:Math.min(60,input.execution?.limits?.maxRequests||60),maxTokens:Math.min(1000000,input.execution?.limits?.maxTokens||1000000),journal:path.join(sessionDir,`budget-${identity.taskId}.jsonl`)});
  const store=new TaskStore({emit});
- const local=createLocalExecutor({runAgent:runSingleAgent,env,visionInput:{images:input.images,imagePayloads:input.imagePayloads,imageContext:input.imageContext,visionSupported:input.visionSupported},approve:null,approvalMode:input.approvalMode||'on-risk',onGate,onTools,budgetManagedByRunAgent:true,onEvent:(event,child)=>{
+ const grant=input.execution?.mode==='team' && input.execution.teamReadOnlyAllowed===true && typeof options.knowledgeSearch==='function';
+ const readOnly=grant?['list','read','knowledge_search']:['list','read'];
+ const local=createLocalExecutor({runAgent:runSingleAgent,env,knowledgeSearch:grant?options.knowledgeSearch:undefined,visionInput:{images:input.images,imagePayloads:input.imagePayloads,imageContext:input.imageContext,visionSupported:input.visionSupported},approve:null,approvalMode:input.approvalMode||'on-risk',onGate,onTools,budgetManagedByRunAgent:true,onEvent:(event,child)=>{
   if(['model_request','model_usage','approval_required','approval_resolved'].includes(event.type))emit({...event,childTaskId:child.taskId,agentId:child.agentId});
  }});
- const registry=await loadRemoteRegistry({file:env.CODING_A2A_CONFIG,workspace,identity,emit,onGate,onTools});
+ const registry=await loadRemoteRegistry({file:grant?undefined:env.CODING_A2A_CONFIG,workspace,identity,emit,onGate,onTools});
  const executor=createTeamExecutorRouter({local,resolveRemote:registry.resolveRemote});
  const runtime=createTeamRuntime({store,ledger,executor,rootDirectory:path.join(sessionDir,'teams'),emit,maxConcurrency:2,maxCorrections:1,timeoutMs:300000});
  const permissions=['list','read','write','edit'];
  const parallel=/并行|扇出|parallel|fan.?out/i.test(input.prompt);
  let members=[
-  {id:'manager',role:'manager',prompt:'拆解下面的任务，给执行者具体步骤、验收条件及未知边界；不要声称已执行。任务：'+input.prompt,permissions:['list','read'],dependsOn:[],writePaths:[]},
+  {id:'manager',role:'manager',prompt:'拆解下面的任务，给执行者具体步骤、验收条件及未知边界；不要声称已执行。任务：'+input.prompt,permissions:readOnly,dependsOn:[],writePaths:[]},
   {id:'executor',role:'worker',executorId:registry.workerId,prompt:'阅读管理者产物，完成下列任务并把可交付结果写入result.md。当前为隔离暂存工作区；不得声称已经修改用户主项目或执行终端。任务：'+input.prompt,permissions,dependsOn:['manager'],writePaths:['result.md']},
-  {id:'reviewer',role:'reviewer',prompt:'独立核验实际结果是否满足任务，不以执行者自称成功为依据。任务：'+input.prompt,permissions:['list','read'],dependsOn:['executor'],writePaths:[],reviewOf:'executor'}
+  {id:'reviewer',role:'reviewer',prompt:'独立核验实际结果是否满足任务，不以执行者自称成功为依据。任务：'+input.prompt,permissions:readOnly,dependsOn:['executor'],writePaths:[],reviewOf:'executor'}
  ];
  if(parallel){
   const manager={...members[0],prompt:'为分析执行者和核验执行者拆分任务，给出各自工作、交付内容和汇总验收条件。角色权限与文件由服务器固定。任务：'+input.prompt};
@@ -36,7 +38,7 @@ export async function runTeamEntry(input,options,env,runSingleAgent){
  emit({type:'strategy',mode:'team',reason:parallel?'启动管理者、两个并行执行者、汇总者和独立审查者；隔离暂存，最多一次修正。':'启动管理者、执行者和独立审查者；各有隔离上下文，产物先暂存，最多一次修正。'});
  onTeam?.({cancel:taskId=>store.cancel(identity,taskId)});
  try{
-  const result=await runtime.execute({identity,permissions,members,signal});
+  const result=await runtime.execute({identity,permissions:grant?[...permissions,'knowledge_search']:permissions,members,signal});
   await fs.writeFile(path.join(sessionDir,`team-results-${identity.taskId}.json`),JSON.stringify(result),{flag:'wx',mode:0o600});
   const artifacts=result.artifacts.map(({internalPath,...a})=>a);
   emit({type:'team',event:'result',status:result.status,teamTaskId:identity.taskId,artifacts,budget:result.budget});

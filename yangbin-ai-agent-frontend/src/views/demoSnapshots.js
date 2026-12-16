@@ -40,6 +40,33 @@ export const scenarios = [
   },
 ]
 
+export const v200Highlights = [
+  {
+    id: 'hetgat',
+    tag: 'R01–R08 · Dual-Graph + HetGAT',
+    title: 'Knowledge × Capability 双图谱与纯 PyTorch HetGAT 检索',
+    badge: 'Causal R@3 100% · 旧事实零污染',
+    summary: '先执行 LoCoMo (N=1,540) 检索天花板审计（k_min≥2 All-Gold@5 4.71%），再构建 3 层 Query-Conditioned HetGAT 与拉格朗日凸预算剪枝，导出 92KB 纯 NumPy .npz 边车（奇偶差 3.04e-6）。',
+    metrics: [['Stress Causal R@3', '100% vs 50% (Iter07)'], ['Convex Token 节省', '−49.2% (0 KKT 违约)'], ['LoCoMo 诚实边界', 'Zero-Shot 46.9% vs RRF 51.9%']],
+  },
+  {
+    id: 'grpo-v2',
+    tag: 'R09–R12 · 蒸馏 + GRPO v2 + Flywheel',
+    title: '0.62M 轻量抽取蒸馏 · 12 动作 Joint GRPO-Exact v2 + 神经级联',
+    badge: '成本 −76.5% · AUROC 0.957',
+    summary: '12 动作空间 {检索×模型} 零方差精确群相对优化配合温度校准期望效用解码（Balanced 降本 76.5%、Quality 达 91.7%）；融合 AUROC 0.957 神经级联门控与 McNemar 在线飞轮。',
+    metrics: [['GRPO v2 Balanced', '87.2% 通过 · 成本 −76.5%'], ['GRPO v2 Quality', '91.7% 通过 · AUCA 0.896'], ['KG 蒸馏 CPU 延迟', '10.96 ms/doc · −99.99% 成本']],
+  },
+  {
+    id: 'cpp-mm',
+    tag: 'R13–R16 · C++17 CSR + 多模态图谱',
+    title: 'C++17 CSR 异构引擎（100K 节点 / 1M 边）与多模态视觉路由',
+    badge: '2.61 ms P95 · 19.76× vs NumPy',
+    summary: '零依赖 C++17 CSR 引擎跨 Windows .dll 与 Linux .so 双端编译，百万边两跳 P95 仅 2.61 ms；统一表格/图表多模态节点与 UNREADABLE 拒答门控，视觉降本 53.4%。',
+    metrics: [['100K 节点 / 1M 边', '2.61 ms P95 (30.3× vs Py)'], ['多模态混合路由', '100% 准确 · 0 模糊幻觉'], ['Always-Cloud 对比', '视觉推理成本 −53.44%']],
+  },
+]
+
 export const v110Highlights = [
   {
     id: 'artifacts',

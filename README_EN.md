@@ -4,17 +4,37 @@
 
 <br/>
 
-[简体中文](README.md) · **English** · [Interactive `/demo` (Zero-Login)](https://bstronger1.github.io/yangbin-demo/) · [Live Demo (v0.5.0)](https://www.yangbinai.homes/) · [Architecture v2](docs/ARCHITECTURE-V2.md) · [Quick Start](#-3-minute-quick-start)
+[简体中文](README.md) · **English** · [v2.0.0 Tech Report](docs/TECH_REPORT_EN.md) · [Repro Kit `algo/`](algo/README.md) · [Interactive `/demo` (Zero-Login)](https://bstronger1.github.io/yangbin-demo/) · [Live Demo](https://www.yangbinai.homes/) · [Architecture v2](docs/ARCHITECTURE-V2.md) · [Quick Start](#-3-minute-quick-start)
 
 [![Build](https://github.com/BStronger1/yangbin-ai-agent/actions/workflows/build.yml/badge.svg)](https://github.com/BStronger1/yangbin-ai-agent/actions/workflows/build.yml)
 ![Java 21+](https://img.shields.io/badge/Java-21%2B%20%7C%20Spring%20AI%201.0-007396?logo=openjdk&logoColor=white)
+![PyTorch 2.6 + C++17](https://img.shields.io/badge/Algorithm-PyTorch%20%2B%20C%2B%2B17%20CSR-ea580c)
 ![Vue 3](https://img.shields.io/badge/Vue-3.5%20%7C%20Vite%208-42b883?logo=vuedotjs&logoColor=white)
 ![Node 24](https://img.shields.io/badge/Node-24%20%7C%20pi%20SDK-339933?logo=nodedotjs&logoColor=white)
 ![Python 3.12](https://img.shields.io/badge/Python-3.12%20%7C%20Zero%20New%20Deps-3776ab?logo=python&logoColor=white)
-![Verified](https://img.shields.io/badge/Offline%20Tests-2%2C088%2B%20PASS-059669)
 ![Doctor](https://img.shields.io/badge/Doctor-14%2F14%20PASS-2563eb)
 
 </div>
+
+> **v2.0.0 Dual-Graph & Joint RL Upgrade**: Extending the `v1.1.0` full-stack engineering platform with **Knowledge × Capability Dual-Graph Heterogeneous GAT (`QueryConditionedHetGAT`) · Lagrangian Convex Budget Pruning · 0.62M Distilled KG Extractor · 12-Action Joint GRPO-Exact v2 + Temperature-Calibrated EU Decoding · Calibrated Neural Cascade Gate (`AUROC 0.957`) · C++17 CSR 100K-Node/1M-Edge Engine (`2.61 ms` P95, 19.76× vs NumPy) · Multimodal Visual Routing**. Quick offline verification: `python -B algo/reproduce_all.py --quick`.
+
+---
+
+## 🧠 `v2.0.0` Algorithm & Efficiency Upgrades (R01–R18 · [English Report](docs/TECH_REPORT_EN.md) · [中文报告](docs/TECH_REPORT.md))
+
+| Track | Key Innovation | Blind Test Metrics & Honest Limits ($0 External API) | Repro Entry |
+|---|---|---|---|
+| **Dual-Graph × HetGAT & Convex Pruning** | Provenance KG × owner-scoped Capability Graph; 3-layer `QueryConditionedHetGAT` + Lagrangian dual coordinate ascent pruning; `92KB` pure-NumPy `.npz` sidecar | Stress Heldout (`N=96`): **100% Overall & Causal R@3** (vs `50%` Iter07, **100% Zero Old-Fact Pollution**); R07 tokens **−49.18%** (`0` KKT violations); honest LoCoMo zero-shot drop (`46.88%` vs `51.88%`) | [`docs/TECH_REPORT_EN.md`](docs/TECH_REPORT_EN.md) · [`tools/dual_graph_sidecar.py`](tools/dual_graph_sidecar.py) |
+| **Distillation & 12-Action Joint GRPO-Exact v2** | `0.62M` BiGRU structured extractor + zero-variance 12-action **Joint GRPO-Exact v2 + EU Decode** + `AUROC 0.957` Neural Cascade + McNemar/Bootstrap flywheel | Stage 1 Test (`n=109`): Balanced **87.16% pass @ −76.46% cost**, Quality **91.74% @ −44.29% cost**, AUCA **0.8962**, ECE `0.0422`; CPU distillation `10.96 ms/doc` (−99.997% cost) | [`tools/dual_graph_cascade_gate.json`](tools/dual_graph_cascade_gate.json) · [`DualGraphCascadeGate.java`](src/main/java/com/yangbin/yangbinaiagent/graph/DualGraphCascadeGate.java) |
+| **C++17 CSR 1M-Edge Engine & Multimodal** | Zero-dependency C++17 CSR engine (`libdualgraph.dll` / `.so`) via `ctypes` + Multimodal `VISUAL_TABLE/CHART/OCR` routing with strict `UNREADABLE` abstain guard | **100K nodes / 1M edges** P95 **`2.61 ms` (`ctypes`) / `3.19 ms` (native)** (**19.76× vs NumPy**); Multimodal **100% acc (0 blurry hallucinations vs Cloud 2/6)**, **−53.44%** cost | [`cpp_graph_engine/`](cpp_graph_engine/) · [`algo/reproduce_all.py`](algo/reproduce_all.py) |
+
+<p align="center">
+  <img src="docs/assets/v200-hetgat-ablation.svg" alt="v2.0.0 HetGAT Ablation and Convex Pruning" width="92%" />
+  <img src="docs/assets/v200-joint-grpo-pareto.svg" alt="v2.0.0 Joint GRPO-Exact v2 Pareto Frontier" width="92%" />
+  <img src="docs/assets/v200-cpp-scale-latency.svg" alt="v2.0.0 C++17 CSR Scaling Benchmark" width="92%" />
+</p>
+
+---
 
 > **Far beyond a thin chat wrapper — Yangbin AI Agent is an end-to-end, account-isolated AI engineering platform uniting Speculative Cascade Routing, Best-of-K Coding Agent + LSP/ACP, Live Artifacts Sandbox, Visual DAG Builder, AV Subtitle RAG & 3-Tier HMMEM, Deep Research Engine, Cron/HMAC Scheduler, Red-Team Firewall, Eval Studio A/B CI, Team RBAC Sharing, and a self-built CRC32 WAL.**
 >

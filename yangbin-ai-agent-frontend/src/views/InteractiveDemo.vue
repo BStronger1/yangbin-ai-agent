@@ -2,11 +2,13 @@
 import { computed, ref } from 'vue'
 import StudioIcon from '../components/StudioIcon.vue'
 import { useInspectorSnapshot } from '../composables/workspaceTools'
-import { scenarios, v110Highlights } from './demoSnapshots'
+import { scenarios, v110Highlights, v200Highlights } from './demoSnapshots'
 
 const index = ref(0)
+const matrixTab = ref('v200')
 const highlightIndex = ref(0)
-const activeHighlight = computed(() => v110Highlights[highlightIndex.value])
+const activeList = computed(() => matrixTab.value === 'v200' ? v200Highlights : v110Highlights)
+const activeHighlight = computed(() => activeList.value[highlightIndex.value % activeList.value.length])
 const scene = computed(() => scenarios[index.value])
 const { inspector, palette } = useInspectorSnapshot(() => scene.value)
 </script>
@@ -19,7 +21,7 @@ const { inspector, palette } = useInspectorSnapshot(() => scene.value)
       <button class="command" aria-label="打开命令面板" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" @click="palette = true"><StudioIcon name="search" :size="16" />命令<kbd>Ctrl K</kbd></button>
     </div></header>
     <main class="wrap">
-      <div class="intro"><div><p class="label">WORKSPACE REPLAY　/　V1.1</p><h1>Agent 运行回放</h1></div>
+      <div class="intro"><div><p class="label">WORKSPACE REPLAY　/　V2.0 ALGO + DUAL-GRAPH</p><h1>Agent 运行回放与算法控制台</h1></div>
         <span><StudioIcon name="clock" :size="16"/>3 分钟导览</span>
       </div>
       <nav aria-label="演示场景">
@@ -80,11 +82,16 @@ const { inspector, palette } = useInspectorSnapshot(() => scene.value)
         </div>
         <footer>{{ scene.source }}</footer>
       </article>
-      <section class="v110-strip" aria-label="v1.1.0 新增能力矩阵" data-testid="v110-highlights">
+      <section class="v110-strip" aria-label="v2.0.0 与 v1.1.0 能力矩阵" data-testid="v110-highlights">
         <div class="v110-head">
-          <div><p class="label">V1.1.0 ENGINEERING MATRIX</p><h2>全栈新能力速览（F01–F10 · 零外部付费依赖）</h2></div>
-          <div class="v110-tabs" role="tablist" aria-label="v1.1.0 功能簇">
-            <button v-for="(h, idx) in v110Highlights" :key="h.id" type="button" role="tab" :aria-selected="idx === highlightIndex" @click="highlightIndex = idx">{{ h.tag }}</button>
+          <div>
+            <p class="label">{{ matrixTab === 'v200' ? 'V2.0.0 ALGORITHM MATRIX' : 'V1.1.0 ENGINEERING MATRIX' }}</p>
+            <h2>{{ matrixTab === 'v200' ? '双图谱检索 × 联合强化学习降本引擎（R01–R16）' : '全栈工程能力速览（F01–F10 · 零外部付费依赖）' }}</h2>
+          </div>
+          <div class="v110-tabs" role="tablist" aria-label="版本与功能簇">
+            <button type="button" :aria-selected="matrixTab === 'v200'" @click="matrixTab = 'v200'; highlightIndex = 0">v2.0 算法升级</button>
+            <button type="button" :aria-selected="matrixTab === 'v110'" @click="matrixTab = 'v110'; highlightIndex = 0">v1.1 工程基座</button>
+            <button v-for="(h, idx) in activeList" :key="h.id" type="button" role="tab" :aria-selected="idx === highlightIndex" @click="highlightIndex = idx">{{ h.tag }}</button>
           </div>
         </div>
         <div class="v110-body">
@@ -123,7 +130,7 @@ main{padding:42px 0 52px}
 .intro{align-items:end;margin-bottom:22px}
 .label{color:var(--blue);font-size:12px;font-weight:650;letter-spacing:.6px;overflow-wrap:anywhere}
 h1{font-size:clamp(27px,3vw,38px);letter-spacing:-1px;line-height:1.35;margin-top:6px}
-.intro span{color:var(--muted);gap:6px;padding-bottom:5px;font-size:13px}
+.intro span{color:var(--muted);gap:6px;padding-bottom:5px;font-size:13px;white-space:nowrap;flex:none}
 nav,.columns{display:grid;gap:14px;grid-template-columns:repeat(3,minmax(0,1fr))}
 nav button{padding:18px 20px;font-size:16px;font-weight:600;box-shadow:var(--yb-shadow-sm)}
 nav small{margin-left:auto;font-size:12px;opacity:.8}

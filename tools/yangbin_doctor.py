@@ -31,7 +31,7 @@ TOKEN_PATTERN = re.compile(r"(?<![A-Za-z0-9_-])(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-
 # Public-release candidates only: never read frozen experiments or private runtime data.
 RELEASE_SKIP_DIRS = SKIP_DIRS | {"build", "logs", "run", "runtime", "releases", "knowledge", ".bugfix-validation"}
 RELEASE_PRIVATE_PREFIXES = ("docs/collaboration/", "docs/memory/", "docs/career/")
-RELEASE_TEXT_SUFFIXES = {".py", ".java", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".md", ".txt", ".json", ".jsonl", ".yml", ".yaml", ".properties", ".xml", ".svg", ".html", ".css", ".scss", ".sh", ".ps1", ".cmd", ".bat", ".toml", ".ini", ".cfg", ".conf", ".csv", ".sql", ".swift", ".plist", ".pbxproj", ".xcworkspacedata", ".example"}
+RELEASE_TEXT_SUFFIXES = {".py", ".java", ".cpp", ".hpp", ".h", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".md", ".txt", ".json", ".jsonl", ".yml", ".yaml", ".properties", ".xml", ".svg", ".html", ".css", ".scss", ".sh", ".ps1", ".cmd", ".bat", ".toml", ".ini", ".cfg", ".conf", ".csv", ".sql", ".swift", ".plist", ".pbxproj", ".xcworkspacedata", ".example"}
 RELEASE_RULES = {
     "hardcoded-token": TOKEN_PATTERN,
     "hardcoded-credential": re.compile(r'''(?i)(?:(["'])(?:api[_-]?key|client[_-]?secret|access[_-]?token|encryption[_-]?key|password)\1|(?<![\w"'$-])(?:api[_-]?key|client[_-]?secret|access[_-]?token|encryption[_-]?key|password)\b)\s*[:=]\s*["'](?P<value>[A-Za-z0-9+/=_-]{16,})["']'''),

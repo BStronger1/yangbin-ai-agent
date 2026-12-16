@@ -22,6 +22,7 @@ public class InternalApiTokenFilter extends OncePerRequestFilter {
     private static final PathPattern WORK_DAG_PATH = PathPatternParser.defaultInstance.parse("/ai/work/dag/**");
     private static final PathPattern INFERENCE_SLA_PATH = PathPatternParser.defaultInstance.parse("/ai/inference/sla");
     private static final PathPattern ARCHITECTURE_PATH = PathPatternParser.defaultInstance.parse("/ai/architecture/status");
+    private static final PathPattern DUAL_GRAPH_PATH = PathPatternParser.defaultInstance.parse("/ai/dual-graph/**");
     private static final PathPattern TRACE_QUERY_PATH = PathPatternParser.defaultInstance.parse("/ai/governance/traces/query");
     private static final PathPattern ANALYTICS_PATH = PathPatternParser.defaultInstance.parse("/ai/governance/analytics/**");
     private static final PathPattern ROUTER_SIMULATOR_PATH = PathPatternParser.defaultInstance.parse("/ai/governance/router/simulate");
@@ -59,7 +60,7 @@ public class InternalApiTokenFilter extends OncePerRequestFilter {
                 if(("POST".equals(request.getMethod()) && (KNOWLEDGE_UPLOAD.matches(applicationPath)
                         || KNOWLEDGE_INGEST.matches(applicationPath)))
                         || MEMORY_API.matches(applicationPath) || EXTERNAL_MCP_PATH.matches(applicationPath) || WORK_DAG_PATH.matches(applicationPath) || WORK_RUNS_PATH.matches(applicationPath)
-                        || INFERENCE_SLA_PATH.matches(applicationPath) || ARCHITECTURE_PATH.matches(applicationPath) || TRACE_QUERY_PATH.matches(applicationPath) || ANALYTICS_PATH.matches(applicationPath)
+                        || INFERENCE_SLA_PATH.matches(applicationPath) || ARCHITECTURE_PATH.matches(applicationPath) || DUAL_GRAPH_PATH.matches(applicationPath) || TRACE_QUERY_PATH.matches(applicationPath) || ANALYTICS_PATH.matches(applicationPath)
                         || ROUTER_SIMULATOR_PATH.matches(applicationPath) || CODING_BOK_PATH.matches(applicationPath) || CODING_HUNKS_PATH.matches(applicationPath)
                         || CODING_CHECKPOINTS_PATH.matches(applicationPath)
                         || CODING_MEMORY_CONSOLIDATE_PATH.matches(applicationPath) || MEMORY_CONSOLIDATE_PATH.matches(applicationPath)) {

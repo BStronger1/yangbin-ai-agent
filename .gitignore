@@ -78,5 +78,10 @@ __pycache__/
 
 .venv/
 
+# Compiled native C++17 graph binaries (rebuild via cpp_graph_engine/build.py)
+cpp_graph_engine/*.dll
+cpp_graph_engine/*.so
+cpp_graph_engine/*.exe
+
 # Local acceptance screenshots, logs and source fingerprints; keep on disk.
 /.bugfix-validation/

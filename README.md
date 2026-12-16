@@ -4,17 +4,39 @@
 
 <br/>
 
-**简体中文** · [English](README_EN.md) · [在线交互回放 `/demo` (免登录)](https://bstronger1.github.io/yangbin-demo/) · [线上体验 (v0.5.0)](https://www.yangbinai.homes/) · [架构全景](docs/ARCHITECTURE-V2.md) · [快速启动](#-3-分钟快速上手)
+**简体中文** · [English](README_EN.md) · [v2.0.0 技术报告](docs/TECH_REPORT.md) · [独立算法复现包 `algo/`](algo/README.md) · [在线交互回放 `/demo` (免登录)](https://bstronger1.github.io/yangbin-demo/) · [线上体验](https://www.yangbinai.homes/) · [架构全景](docs/ARCHITECTURE-V2.md) · [快速启动](#-3-分钟快速上手)
 
 [![Build](https://github.com/BStronger1/yangbin-ai-agent/actions/workflows/build.yml/badge.svg)](https://github.com/BStronger1/yangbin-ai-agent/actions/workflows/build.yml)
 ![Java 21+](https://img.shields.io/badge/Java-21%2B%20%7C%20Spring%20AI%201.0-007396?logo=openjdk&logoColor=white)
+![PyTorch 2.6 + C++17](https://img.shields.io/badge/Algorithm-PyTorch%20%2B%20C%2B%2B17%20CSR-ea580c)
 ![Vue 3](https://img.shields.io/badge/Vue-3.5%20%7C%20Vite%208-42b883?logo=vuedotjs&logoColor=white)
 ![Node 24](https://img.shields.io/badge/Node-24%20%7C%20pi%20SDK-339933?logo=nodedotjs&logoColor=white)
 ![Python 3.12](https://img.shields.io/badge/Python-3.12%20%7C%20Zero%20New%20Deps-3776ab?logo=python&logoColor=white)
-![Verified](https://img.shields.io/badge/Offline%20Tests-2%2C088%2B%20PASS-059669)
 ![Doctor](https://img.shields.io/badge/Doctor-14%2F14%20PASS-2563eb)
 
 </div>
+
+> **v2.0.0 算法与工程全栈升级**：在 `v1.1.0` 全栈工程基座之上，新增 **Knowledge × Capability 双图谱异构 GNN 检索（`QueryConditionedHetGAT`） · 拉格朗日凸预算剪枝 · 0.62M 蒸馏抽取器 · 12 动作 Joint GRPO-Exact v2 + 校准期望效用解码 · 神经级联门控 · 百万边 C++17 CSR 引擎（`2.61 ms` P95，19.76× vs NumPy） · 多模态双图谱路由**，并提供一键离线复现 `python -B algo/reproduce_all.py --quick`。
+
+---
+
+## 🧠 `v2.0.0` 核心算法升级（R01–R18 · [中文技术报告](docs/TECH_REPORT.md) · [English Report](docs/TECH_REPORT_EN.md)）
+
+| 算法域 | 核心创新 | 盲测验证与诚实边界（0 外部付费 API） | 源码 / 复现入口 |
+|---|---|---|---|
+| **双图谱 × PyTorch HetGAT & 凸剪枝** | Knowledge Graph（别名归并/因果桥接/时间覆写）× Capability Graph 联合建模；3 层 `QueryConditionedHetGAT` + 拉格朗日对偶坐标上升剪枝；导出 `92KB` 纯 NumPy `.npz` | Stress Heldout (`N=96`) 总体 & Causal R@3 **100%**（vs `Iter07` `50%`，旧事实 0 污染）；R07 token **−49.18%**（0 KKT 违约）；诚实保留 LoCoMo Zero-Shot `46.88% vs 51.88%` 边界 | [`docs/TECH_REPORT.md`](docs/TECH_REPORT.md) · [`tools/dual_graph_sidecar.py`](tools/dual_graph_sidecar.py) |
+| **轻量蒸馏 & 12 动作 Joint GRPO-Exact v2** | `0.62M` BiGRU 多任务抽取蒸馏 + `{No-RAG, Flat, 1Hop, GNN-2Hop} × {4B, Flash, Pro}` 12 动作**零方差精确 GRPO + 温度校准 EU-Decode** + AUROC `0.957` 神经级联门控 + McNemar 飞轮 | Stage 1 Test (`n=109`)：Balanced **87.16% 通过 · 成本 −76.46%**；Quality **91.74% · 成本 −44.29%**；AUCA **0.8962** / ECE `0.0422`；蒸馏 CPU `10.96 ms/doc`（−99.997% 成本） | [`tools/dual_graph_cascade_gate.json`](tools/dual_graph_cascade_gate.json) · [`src/.../DualGraphCascadeGate.java`](src/main/java/com/yangbin/yangbinaiagent/graph/DualGraphCascadeGate.java) |
+| **C++17 CSR 百万边引擎 & 多模态融合** | 零外部依赖 C++17 CSR 异构多跳传播 + RRF/Top-K 引擎（Windows `.dll` + Linux `.so` 双端验证），`ctypes` 零拷贝挂载；多模态 `VISUAL_TABLE/CHART/OCR` 路由与 `UNREADABLE` 拒答门 | **100K 节点 / 1M 边**两跳 P95 **`2.61 ms`（ctypes）/ `3.19 ms`（原生）**，**19.76× vs NumPy / 24.78×+ vs Python**；多模态准确 **100%（0 模糊幻觉 vs Cloud 2/6）**、降本 **−53.44%** | [`cpp_graph_engine/`](cpp_graph_engine/) · [`algo/reproduce_all.py`](algo/reproduce_all.py) |
+
+<p align="center">
+  <img src="docs/assets/v200-hetgat-ablation.svg" alt="v2.0.0 HetGAT Ablation and Convex Pruning" width="92%" />
+  <img src="docs/assets/v200-joint-grpo-pareto.svg" alt="v2.0.0 Joint GRPO-Exact v2 Pareto Frontier" width="92%" />
+  <img src="docs/assets/v200-cpp-scale-latency.svg" alt="v2.0.0 C++17 CSR Scaling Benchmark" width="92%" />
+</p>
+
+---
+
+**简体中文** · [English](README_EN.md) · [在线交互回放 `/demo` (免登录)](https://bstronger1.github.io/yangbin-demo/) · [线上体验 (v0.5.0)](https://www.yangbinai.homes/) · [架构全景](docs/ARCHITECTURE-V2.md) · [快速启动](#-3-分钟快速上手)
 
 > **不止是一个套壳聊天框 —— 这是一套把「执行级级联路由 · Coding Best-of-K & LSP/ACP · Artifacts 沙箱画布 · Visual DAG · 音视频 RAG 与 3-Tier HMMEM · 深度研究引擎 · Cron/HMAC 自治调度 · 跨端安全防火墙 · 在线 A/B 评测台 · 团队 RBAC 与脱敏分享 · 自研 CRC32 WAL」放进同一账号隔离体系的全栈 AI Agent 工程平台。**
 >

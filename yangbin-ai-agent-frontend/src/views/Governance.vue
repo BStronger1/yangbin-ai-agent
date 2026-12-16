@@ -7,6 +7,7 @@ import GovernanceAnalytics from '../components/GovernanceAnalytics.vue'
 import EvalStudioCard from '../components/EvalStudioCard.vue'
 import AutonomousJobsCard from '../components/AutonomousJobsCard.vue'
 import RouterSimulator from '../components/RouterSimulator.vue'
+import DualGraphConsole from '../components/DualGraphConsole.vue'
 import {api,errorMessage} from '../workspace-api'
 import {auth} from '../auth'
 import {downloadBlob} from '../downloads'
@@ -145,6 +146,7 @@ onBeforeUnmount(()=>{closed=true;epoch++;traceEpoch++;flywheelEpoch++})
 <section class="panel"><h2>最近调用</h2><p v-if="!events.length">今日暂无记录。</p><div class="event-table"><table v-if="events.length"><thead><tr><th>状态</th><th>模型</th><th>输入 / 输出 Token</th><th>耗时与拆解</th><th>调用编号</th></tr></thead><tbody><tr v-for="item in events" :key="item.traceId"><td>{{labels[item.status]||item.status}}</td><td>{{item.provider}} / {{item.model}}</td><td>{{number(item.inputTokens)}} / {{number(item.outputTokens)}}</td><td>{{number(item.durationMs)}} ms<small v-if="item.ttftMs!=null||item.tpotMs!=null||item.routerLatencyMs!=null">{{[item.ttftMs!=null?`TTFT ${number(item.ttftMs)}ms`:'',item.tpotMs!=null?`TPOT ${Number(item.tpotMs).toFixed(1)}ms/tok`:'',item.routerLatencyMs!=null?`路由 ${Number(item.routerLatencyMs).toFixed(1)}ms`:''].filter(Boolean).join(' · ')}}</small></td><td><code>{{item.traceId}}</code><small v-if="item.requestId">请求 {{item.requestId}}</small></td></tr></tbody></table></div></section>
 </template>
 <RouterSimulator :refresh-version="refreshVersion" />
+<DualGraphConsole />
 <section class="panel trace-panel" data-testid="trace-waterfall">
  <GovernanceAnalytics :legacy-traces="traces" :refresh-version="refreshVersion" @results="applyQueryResults" />
  <div class="telemetry-heading"><div><span class="telemetry-eyebrow">TASK TRACE REPLAY</span><h2>单任务执行轨迹回放（Trace Waterfall）</h2></div><span class="engine-status">{{number(visibleTraces.length)}} 条轨迹</span></div>
